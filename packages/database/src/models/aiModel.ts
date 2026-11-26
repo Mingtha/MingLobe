@@ -179,6 +179,7 @@ export class AiModelModel {
         abilities: aiModels.abilities,
         config: aiModels.config,
         contextWindowTokens: aiModels.contextWindowTokens,
+        description: aiModels.description,
         displayName: aiModels.displayName,
         enabled: aiModels.enabled,
         id: aiModels.id,
@@ -219,6 +220,13 @@ export class AiModelModel {
     // model-instance reasoning defaults.
     if (normalizedValue.config !== undefined && normalizedValue.config !== null) {
       set.config = sql`COALESCE(ai_models.config, '{}'::jsonb) || excluded.config`;
+    }
+    if (normalizedValue.settings) {
+      // Admin edits replace editable settings, not metadata from the gateway catalog.
+      set.settings = sql`excluded.settings || jsonb_strip_nulls(jsonb_build_object(
+        'gatewayExtendParams', ai_models.settings->'gatewayExtendParams',
+        'reasoningLevels', ai_models.settings->'reasoningLevels'
+      ))`;
     }
 
     return this.db
@@ -461,8 +469,18 @@ export class AiModelModel {
 
       // Include other fields from model
       if (!fullRemoteSnapshot && input.config !== undefined) record.config = input.config;
+      if (fullRemoteSnapshot && input.config?.remoteMaxOutput !== undefined) {
+        record.config = { remoteMaxOutput: input.config.remoteMaxOutput };
+      }
       if (input.enabled !== undefined) record.enabled = input.enabled;
-      if (input.settings !== undefined) record.settings = input.settings;
+      if (input.settings !== undefined) {
+        if (fullRemoteSnapshot && Array.isArray(input.settings?.gatewayExtendParams)) {
+          const { extendParams: _gatewayDefaults, ...settings } = input.settings;
+          record.settings = settings;
+        } else {
+          record.settings = input.settings;
+        }
+      }
       if (input.source !== undefined) record.source = input.source;
 
       // Include optional internal fields if present via wider caller payloads.
@@ -481,8 +499,12 @@ export class AiModelModel {
       .values(records)
       .onConflictDoUpdate({
         set: {
-          // User-editable fields: keep existing DB value; only fill when NULL
-          displayName: sql`COALESCE(ai_models.display_name, excluded.display_name)`,
+          // User-editable fields: keep admin-edited names; only replace NULL or raw-ID placeholders
+          displayName: sql`CASE
+            WHEN (ai_models.display_name IS NULL OR ai_models.display_name = ai_models.id) AND excluded.display_name IS NOT NULL
+            THEN excluded.display_name
+            ELSE ai_models.display_name
+          END`,
           // Provider-sourced fields: allow remote data to update remote/custom/new models
           // For custom models, users can add a model ID before the provider supports it;
           // when the provider later adds that model, we should fill in pricing/abilities/etc.
@@ -497,6 +519,13 @@ export class AiModelModel {
             THEN excluded.abilities
             ELSE ai_models.abilities
           END`,
+          ...(fullRemoteSnapshot && {
+            config: sql`CASE
+              WHEN ai_models.source IN ('remote', 'custom') OR ai_models.source IS NULL
+              THEN NULLIF((COALESCE(ai_models.config, '{}'::jsonb) - 'remoteMaxOutput') || COALESCE(excluded.config, '{}'::jsonb), '{}'::jsonb)
+              ELSE ai_models.config
+            END`,
+          }),
           contextWindowTokens: sql`CASE
             WHEN (ai_models.source = 'remote' OR ai_models.source = 'custom' OR ai_models.source IS NULL) AND excluded.context_window_tokens IS NOT NULL
             THEN excluded.context_window_tokens
@@ -525,9 +554,21 @@ export class AiModelModel {
             THEN excluded.released_at
             ELSE ai_models.released_at
           END`,
-          ...(refreshMetadata && {
-            settings: sql`CASE WHEN ${refreshRemoteFields} THEN excluded.settings ELSE ai_models.settings END`,
-          }),
+          settings: refreshMetadata
+            ? sql`CASE WHEN ${refreshRemoteFields} THEN excluded.settings ELSE ai_models.settings END`
+            : sql`CASE
+                WHEN (ai_models.source = 'remote' OR ai_models.source = 'custom' OR ai_models.source IS NULL)
+                  AND (ai_models.settings IS NULL OR ai_models.settings = '{}'::jsonb)
+                  AND excluded.settings IS NOT NULL
+                  AND excluded.settings != '{}'::jsonb
+                THEN excluded.settings
+                WHEN ${fullRemoteSnapshot} AND ai_models.source = 'remote' AND excluded.settings ? 'gatewayExtendParams'
+                THEN (ai_models.settings - 'reasoningLevels') || jsonb_strip_nulls(jsonb_build_object(
+                  'gatewayExtendParams', excluded.settings->'gatewayExtendParams',
+                  'reasoningLevels', excluded.settings->'reasoningLevels'
+                ))
+                ELSE ai_models.settings
+              END`,
           type: sql`CASE
             WHEN ${refreshRemoteFields} THEN excluded.type
             WHEN (ai_models.source = 'remote' OR ai_models.source = 'custom' OR ai_models.source IS NULL) AND excluded.type IS NOT NULL AND excluded.type != 'chat'

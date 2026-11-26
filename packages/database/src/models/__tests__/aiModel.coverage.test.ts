@@ -47,6 +47,48 @@ describe('AiModelModel coverage edges', () => {
     expect(fetched).toBe(false);
   });
 
+  it('refreshes the provider output limit without overwriting chat preferences', async () => {
+    await serverDB.insert(aiProviders).values({ id: providerId, source: 'custom', userId });
+    const id = 'remote-output-limit';
+    const chatConfig = { enableReasoning: true };
+    await serverDB.insert(aiModels).values({
+      config: { chatConfig, remoteMaxOutput: 10_000 },
+      id,
+      providerId,
+      source: 'remote',
+      userId,
+    });
+
+    await model.syncRemoteModels(providerId, async () => [
+      { config: { remoteMaxOutput: 32_768 }, id, type: 'chat' },
+    ]);
+    expect((await findRow(id))?.config).toEqual({ chatConfig, remoteMaxOutput: 32_768 });
+
+    await model.syncRemoteModels(providerId, async () => [{ id, type: 'chat' }]);
+    expect((await findRow(id))?.config).toEqual({ chatConfig });
+  });
+
+  it('stores gateway controls separately from an admin override', async () => {
+    await serverDB.insert(aiProviders).values({ id: providerId, source: 'custom', userId });
+    const id = 'gateway-controls';
+    const settings = { extendParams: ['imageResolution2'] as const };
+    await serverDB.insert(aiModels).values({
+      id,
+      providerId,
+      settings: { extendParams: [...settings.extendParams] },
+      source: 'remote',
+      userId,
+    });
+
+    await model.syncRemoteModels(providerId, async () => [
+      { id, settings: { extendParams: [], gatewayExtendParams: [] }, type: 'chat' },
+    ]);
+    expect((await findRow(id))?.settings).toEqual({ ...settings, gatewayExtendParams: [] });
+
+    await model.update(id, providerId, { settings: { extendParams: [] } });
+    expect((await findRow(id))?.settings).toEqual({ extendParams: [], gatewayExtendParams: [] });
+  });
+
   it('reconciles a full remote snapshot without touching custom models or other providers', async () => {
     await serverDB.insert(aiProviders).values({ id: providerId, source: 'custom', userId });
     const remote = { providerId, source: 'remote', userId } as const;
@@ -183,6 +225,47 @@ describe('AiModelModel coverage edges', () => {
 
       expect(inserted.parameters).toBeNull();
       expect((await findRow('aimcov-empty-params'))?.parameters).toBeNull();
+    });
+
+    it('fills raw-ID displayName and empty settings on refresh while preserving admin edits', async () => {
+      await model.batchUpdateAiModels(providerId, [
+        {
+          displayName: 'aimcov-fill-target',
+          id: 'aimcov-fill-target',
+          settings: {},
+          source: 'remote',
+        } as any,
+        {
+          displayName: 'Admin Custom Name',
+          id: 'aimcov-keep-admin',
+          settings: { extendParams: ['reasoningEffort'] },
+          source: 'remote',
+        } as any,
+      ]);
+
+      await model.batchUpdateAiModels(providerId, [
+        {
+          displayName: 'Resolved Display Name',
+          id: 'aimcov-fill-target',
+          settings: { extendParams: ['thinkingLevel5'] },
+          source: 'remote',
+        } as any,
+        {
+          displayName: 'Remote Name',
+          id: 'aimcov-keep-admin',
+          settings: { extendParams: ['thinkingLevel5'] },
+          source: 'remote',
+        } as any,
+      ]);
+
+      expect(await findRow('aimcov-fill-target')).toMatchObject({
+        displayName: 'Resolved Display Name',
+        settings: { extendParams: ['thinkingLevel5'] },
+      });
+      expect(await findRow('aimcov-keep-admin')).toMatchObject({
+        displayName: 'Admin Custom Name',
+        settings: { extendParams: ['reasoningEffort'] },
+      });
     });
   });
 });

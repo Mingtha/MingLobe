@@ -27,15 +27,25 @@ export const getMagpieCatalogAlias = (modelId: string): string | undefined => {
  * then the same lookup with the gateway prefix stripped. Exact matches always
  * win, so ids that legitimately contain `/` (aggregators) behave as before.
  */
-export const findModelCard = <T extends { id: string; providerId?: string }>(
+export const findModelCard = <
+  T extends { id: string; isOfficial?: boolean; providerId?: string; type?: string },
+>(
   cards: readonly T[],
   modelId: string,
   providerId?: string,
+  type?: string,
 ): T | undefined => {
-  const find = (id: string) =>
+  const pick = (pool: readonly T[], id: string) =>
     (providerId
-      ? cards.find((card) => card.id === id && card.providerId === providerId)
-      : undefined) ?? cards.find((card) => card.id === id);
+      ? pool.find((card) => card.id === id && card.providerId === providerId)
+      : undefined) ??
+    pool.find((card) => card.id === id && card.isOfficial) ??
+    pool.find((card) => card.id === id);
+
+  const pool = type ? cards.filter((card) => card.type === type) : cards;
+  const find = (id: string) =>
+    pick(pool, id) ??
+    (type === 'image' && !id.endsWith(':image') ? pick(pool, `${id}:image`) : undefined);
 
   const exact = find(modelId);
   if (exact) return exact;
@@ -43,6 +53,7 @@ export const findModelCard = <T extends { id: string; providerId?: string }>(
   const bareId = stripModelIdPrefix(modelId);
   const bare = bareId === modelId ? undefined : find(bareId);
   if (bare) return bare;
-  const alias = providerId === 'magpie' ? getMagpieCatalogAlias(modelId) : undefined;
+
+  const alias = getMagpieCatalogAlias(modelId);
   return alias ? find(alias) : undefined;
 };

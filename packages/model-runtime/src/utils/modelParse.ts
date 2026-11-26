@@ -8,8 +8,14 @@ import type {
   LobeDefaultAiModelListItem,
 } from 'model-bank';
 import { AiModelTypeSchema, ModelProvider } from 'model-bank';
-import { stripModelIdPrefix } from 'model-bank/modelIdMatch';
+import { getMagpieCatalogAlias, stripModelIdPrefix } from 'model-bank/modelIdMatch';
 
+import {
+  filterMagpieExtendParams,
+  fromMagpie,
+  isMagpieCatalogRow,
+  reasoningLevels,
+} from '../providers/magpie/catalogMetadata';
 import type { ModelProviderKey } from '../types';
 import { EMBEDDING_MODEL_KEYWORDS } from './modelTypeKeywords';
 
@@ -322,16 +328,23 @@ const findKnownModelByProvider = async (
   }
 };
 
-/** Bank card for a fetched model: provider list, then all models, retried without the gateway prefix (`codex/gpt-6.1-sol`). */
+/** Bank card for a fetched model: provider list, then official/all models, retried without prefix or via known alias. */
 const findKnownModel = async (
   modelId: string,
   provider: ModelProviderKey | keyof typeof MODEL_LIST_CONFIGS | undefined,
-  builtinModels: { id: string }[],
+  builtinModels: { id: string; isOfficial?: boolean }[],
 ): Promise<any> => {
-  for (const id of new Set([modelId, stripModelIdPrefix(modelId)])) {
+  const candidates = new Set(
+    [modelId, stripModelIdPrefix(modelId), getMagpieCatalogAlias(modelId)].filter(
+      (id): id is string => !!id,
+    ),
+  );
+  for (const id of candidates) {
+    const lower = id.toLowerCase();
     const known =
       (provider ? await findKnownModelByProvider(id, provider) : null) ??
-      builtinModels.find((m) => m.id.toLowerCase() === id.toLowerCase());
+      builtinModels.find((m) => m.id.toLowerCase() === lower && m.isOfficial) ??
+      builtinModels.find((m) => m.id.toLowerCase() === lower);
     if (known) return known;
   }
 
@@ -546,11 +559,20 @@ const getModelLocalEnableConfig = (
  * Common logic for processing model cards
  */
 const processModelCard = (
-  model: { [key: string]: any; id: string },
+  rawModel: { [key: string]: any; id: string },
   config: ModelProcessorConfig,
   knownModel?: any,
   options?: { includeKnownExtendParams?: boolean; includeSearchSettings?: boolean },
 ): ChatModelCard | undefined => {
+  const magpie = isMagpieCatalogRow(rawModel);
+  // Native Magpie image routes are resolved by its dedicated catalog adapter.
+  if (magpie && rawModel.kind && rawModel.kind !== 'chat') return undefined;
+  const metadata = magpie ? fromMagpie(rawModel) : undefined;
+  const levels =
+    metadata?.reasoning === false ? [] : magpie ? reasoningLevels(rawModel) : undefined;
+  const model = metadata
+    ? { ...rawModel, ...metadata, created: undefined, pricing: metadata.pricing }
+    : rawModel;
   const {
     functionCallKeywords = [],
     visionKeywords = [],
@@ -584,6 +606,17 @@ const processModelCard = (
   }
 
   const mergedSettings = mergeSettings(model.settings, knownModel?.settings, options);
+  const gatewayExtendParams = metadata
+    ? filterMagpieExtendParams(rawModel, mergedSettings?.extendParams, metadata.reasoning)
+    : undefined;
+  const settings = gatewayExtendParams
+    ? {
+        ...mergedSettings,
+        extendParams: gatewayExtendParams,
+        gatewayExtendParams,
+        ...(levels ? { reasoningLevels: levels } : {}),
+      }
+    : mergedSettings;
 
   const formatPricing = (pricing?: {
     cachedInput?: number;
@@ -642,6 +675,7 @@ const processModelCard = (
   };
 
   return {
+    ...(typeof model.audio === 'boolean' ? { audio: model.audio } : {}),
     contextWindowTokens: model.contextWindowTokens ?? knownModel?.contextWindowTokens ?? undefined,
     description: model.description ?? knownModel?.description ?? '',
     displayName: processDisplayName(model.displayName ?? knownModel?.displayName ?? model.id),
@@ -674,7 +708,7 @@ const processModelCard = (
     ...(modelType === 'image' && {
       parameters: model.parameters ?? knownModel?.parameters,
     }),
-    ...(mergedSettings ? { settings: mergedSettings } : {}),
+    ...(settings ? { settings } : {}),
     video:
       model.video ??
       knownModel?.abilities?.video ??

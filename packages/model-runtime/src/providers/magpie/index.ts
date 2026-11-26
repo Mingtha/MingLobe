@@ -3,7 +3,6 @@ import type { ChatModelCard } from '@lobechat/types';
 import {
   CHAT_MODEL_IMAGE_GENERATION_PARAMS,
   loadModels,
-  MODEL_REASONING_EXTEND_PARAMS,
   MODEL_REASONING_PARAM_LEVELS,
   ModelProvider,
 } from 'model-bank';
@@ -14,64 +13,16 @@ import type { OpenAICompatibleFactoryOptions } from '../../core/openaiCompatible
 import { createOpenAICompatibleRuntime } from '../../core/openaiCompatible';
 import type { ChatStreamPayload } from '../../types';
 import { processMultiProviderModelList } from '../../utils/modelParse';
+import type { MagpieModelCard } from './catalogMetadata';
+import {
+  filterMagpieExtendParams,
+  fromMagpie,
+  plainName,
+  reasoningLevels,
+} from './catalogMetadata';
 
 type ModelSettings = NonNullable<ChatModelCard['settings']>;
 type BankModel = Awaited<ReturnType<typeof loadModels>>[number];
-
-/** Controls a model must not offer when Magpie explicitly turns reasoning off. */
-const REASONING_PARAMS = new Set<string>([
-  ...MODEL_REASONING_EXTEND_PARAMS,
-  'enableAdaptiveThinking',
-  'enableReasoning',
-  'preserveThinking',
-  'reasoningBudgetToken',
-  'reasoningBudgetToken32k',
-  'reasoningBudgetToken80k',
-  'thinking',
-  'thinkingBudget',
-]);
-
-/**
- * One row of magpie's `GET /v1/models`.
- *
- * magpie serves every model the user has as `provider/model`, so an id is not
- * the vendor's own: `workbuddy/kimi-k3-1`, a routing group's `group/<id>` or
- * `auto/<model>`, and, with bare ids turned on, the model's name alone.
- *
- * The specs magpie can rewrite belong to magpie. Its window and reply limit
- * come from the vendor's list or models.dev and then from what the user set;
- * whether it takes images and which reasoning levels it has are the user's to
- * override too. Everything magpie neither lists nor rewrites is read from
- * model-bank.
- */
-interface MagpieModelCard {
-  context_length?: number;
-  context_window?: number;
-  /** The user's name for the model, else the vendor's. */
-  display_name?: string;
-  id: string;
-  /** `image` or `video` for a model called on its own route; a chat model has none. */
-  kind?: string;
-  /** The model's name as magpie's own lists label it, `· provider` and all. */
-  magpie_label?: string;
-  max_input_tokens?: number;
-  max_output_tokens?: number;
-  modalities?: {
-    input?: string[];
-    output?: string[];
-  };
-  native_endpoints?: string[];
-  object?: string;
-  owned_by?: string;
-  pricing?: Record<string, unknown>;
-  /** A model thinks when it has levels, or says so. */
-  reasoning?: boolean;
-  reasoning_levels?: string[];
-  supported_endpoint_types?: string[];
-  supported_parameters?: string[];
-  supported_reasoning_levels?: { effort: string }[];
-  tool_call?: boolean;
-}
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:3425';
 
@@ -142,15 +93,6 @@ const findKnownModel = (
   }
 };
 
-/**
- * magpie's own fields for one model, laid over model-bank's.
- *
- * Only what magpie can rewrite is written here, since a field this card hands
- * over wins over model-bank's. An omitted field keeps the catalog fallback.
- */
-const reasoningLevels = (model: MagpieModelCard) =>
-  model.reasoning_levels ?? model.supported_reasoning_levels?.map(({ effort }) => effort);
-
 const fallbackReasoningParam = (model: MagpieModelCard) => {
   const key = magpieModelKey(model.id);
   const levels = reasoningLevels(model);
@@ -168,55 +110,6 @@ const fallbackReasoningParam = (model: MagpieModelCard) => {
   return candidates.find((param) =>
     MODEL_REASONING_PARAM_LEVELS[param].every((level) => levels.includes(level)),
   );
-};
-
-const fromMagpie = (model: MagpieModelCard): Partial<ChatModelCard> => {
-  const contextWindow = model.context_length ?? model.context_window ?? model.max_input_tokens;
-
-  // Omitted metadata leaves model-bank's fallback intact; explicit false wins.
-  const { input, output } = model.modalities ?? {};
-  const functionCall = model.tool_call ?? model.supported_parameters?.includes('tools');
-
-  // A model thinks when magpie says so, or when it kept reasoning levels for it.
-  // Its `false` is the user switching reasoning off, which must survive rather
-  // than fall back to model-bank's answer.
-  const levels = reasoningLevels(model);
-  const thinks =
-    model.reasoning ?? (levels?.length ? true : model.supported_parameters?.includes('reasoning'));
-
-  return {
-    displayName: plainName(model),
-    ...(functionCall === undefined ? {} : { functionCall }),
-    ...(contextWindow ? { contextWindowTokens: contextWindow } : {}),
-    ...(model.max_output_tokens ? { maxOutput: model.max_output_tokens } : {}),
-    ...(input && {
-      audio: input.includes('audio'),
-      video: input.includes('video'),
-      vision: input.includes('image'),
-    }),
-    ...(output && { imageOutput: output.includes('image') }),
-    ...(thinks === undefined ? {} : { reasoning: thinks }),
-  };
-};
-
-/** What magpie appends to a routing group's label, which LobeHub says by its tag. */
-const ROUTING_GROUP_SUFFIX = ' · routing group';
-
-/**
- * The name magpie gives a model, without the `· routing group` it appends: the
- * tag says that, drawn from the id.
- *
- * A `· provider` suffix stays. Two vendors serving one model are both listed
- * under magpie, so the row alone cannot tell them apart. Without the suffix the
- * picker shows two entries of one name with nothing to choose between them.
- */
-const plainName = (model: MagpieModelCard): string | undefined => {
-  const label = model.magpie_label;
-  if (!label) return model.display_name;
-
-  return label.endsWith(ROUTING_GROUP_SUFFIX)
-    ? label.slice(0, -ROUTING_GROUP_SUFFIX.length)
-    : label;
 };
 
 /**
@@ -245,41 +138,22 @@ const knownSettings = (
 ): Pick<ChatModelCard, 'settings'> => {
   const fallback = fallbackReasoningParam(model);
   const levels = reasoningLevels(model);
-  // The bank describes the vendor API. Do not offer a preset that sends levels this route rejects.
-  const restrictLevels = !!levels?.length;
-  const extendParams = known?.settings?.extendParams?.filter((param) => {
-    if (param === 'urlContext' && model.supported_parameters) {
-      return model.supported_parameters.includes('url_context');
-    }
-    if (
-      !restrictLevels ||
-      !Object.hasOwn(MODEL_REASONING_PARAM_LEVELS, param) ||
-      param === 'reasoningMode'
-    ) {
-      return true;
-    }
-    return MODEL_REASONING_PARAM_LEVELS[param as keyof typeof MODEL_REASONING_PARAM_LEVELS].every(
-      (level) => levels.includes(level),
-    );
-  });
-  const resolvedParams = extendParams?.some((param) =>
-    Object.hasOwn(MODEL_REASONING_PARAM_LEVELS, param),
-  )
-    ? extendParams
-    : [...(extendParams ?? []), ...(fallback ? [fallback] : [])];
+  const extendParams = filterMagpieExtendParams(model, known?.settings?.extendParams, thinks);
+  const usable =
+    thinks !== false &&
+    fallback &&
+    !extendParams.some((param) => Object.hasOwn(MODEL_REASONING_PARAM_LEVELS, param))
+      ? [...extendParams, fallback]
+      : extendParams;
   const disabledParams: ModelSettings['disabledParams'] = known?.settings?.disabledParams;
 
-  const usable =
-    thinks === false
-      ? resolvedParams.filter((param) => !REASONING_PARAMS.has(param))
-      : resolvedParams;
-
-  if (!usable?.length && !disabledParams) return {};
+  if (!usable.length && !disabledParams && !levels && thinks !== false) return {};
 
   return {
     settings: {
-      ...(usable?.length ? { extendParams: usable } : {}),
+      ...(usable.length ? { extendParams: usable } : {}),
       ...(disabledParams ? { disabledParams } : {}),
+      ...(thinks === false ? { reasoningLevels: [] } : levels ? { reasoningLevels: levels } : {}),
     },
   };
 };
@@ -314,27 +188,28 @@ const fetchMagpieModels = async (client: OpenAI): Promise<ChatModelCard[]> => {
   }
 
   const bank = await loadModels();
+  const preferCard = (existing: BankModel | undefined, next: BankModel) =>
+    !existing || (!existing.isOfficial && !!next.isOfficial);
   const chatIndex = new Map<string, BankModel>();
-  const imageParams = new Map<string, ChatModelCard['parameters']>();
+  const imageBankCards = new Map<string, BankModel>();
+  const byId = new Map<string, BankModel>();
   for (const model of bank) {
     const key = magpieModelKey(model.id);
     if (model.type === 'image') {
-      if (!imageParams.has(key) && model.parameters)
-        imageParams.set(key, model.parameters as ChatModelCard['parameters']);
-    } else if (model.type === 'chat' && !chatIndex.has(key)) {
-      chatIndex.set(key, model);
+      if (model.parameters && preferCard(imageBankCards.get(key), model))
+        imageBankCards.set(key, model);
+    } else if (model.type === 'chat') {
+      if (preferCard(chatIndex.get(key), model)) chatIndex.set(key, model);
+      if (preferCard(byId.get(model.id), model)) byId.set(model.id, model);
     }
   }
-  const byId = new Map(
-    bank.filter(({ type }) => type === 'chat').map((model) => [model.id, model]),
-  );
-  const resolveImageParameters = (id: string) => {
+  const resolveImageCard = (id: string) => {
     const alias = getMagpieCatalogAlias(id);
     const key = magpieModelKey(id);
     return (
-      imageParams.get(key) ??
-      imageParams.get(`${key}:image`) ??
-      (alias ? imageParams.get(magpieModelKey(alias)) : undefined)
+      imageBankCards.get(key) ??
+      imageBankCards.get(`${key}:image`) ??
+      (alias ? imageBankCards.get(magpieModelKey(alias)) : undefined)
     );
   };
   const images = rows.filter(({ id, kind, supported_endpoint_types }) => {
@@ -345,7 +220,7 @@ const fetchMagpieModels = async (client: OpenAI): Promise<ChatModelCard[]> => {
     }
     if (kind === 'image') return true;
     const key = magpieModelKey(id);
-    return !!resolveImageParameters(id) && !chatIndex.has(key);
+    return !!resolveImageCard(id) && !chatIndex.has(key);
   });
   const imageIds = new Set(images.map(({ id }) => id));
 
@@ -359,6 +234,7 @@ const fetchMagpieModels = async (client: OpenAI): Promise<ChatModelCard[]> => {
         audio: known?.abilities?.audio,
         description: known?.description,
         functionCall: known?.abilities?.functionCall,
+        releasedAt: known?.releasedAt,
         ...card,
         ...knownSettings(row, known, card.reasoning),
         id: row.id,
@@ -367,16 +243,22 @@ const fetchMagpieModels = async (client: OpenAI): Promise<ChatModelCard[]> => {
     });
 
   const imageCards = images.map((row): ChatModelCard => {
+    const known = resolveImageCard(row.id);
+    const { pricing } = fromMagpie(row);
     const { imageUrl, imageUrls, ...parameters } =
-      resolveImageParameters(row.id) ?? CHAT_MODEL_IMAGE_GENERATION_PARAMS;
+      (known?.parameters as ChatModelCard['parameters'] | undefined) ??
+      CHAT_MODEL_IMAGE_GENERATION_PARAMS;
     const canEdit = row.supported_endpoint_types?.includes('image-edit');
     return {
+      ...(known?.description ? { description: known.description } : {}),
       displayName: plainName(row) ?? row.id,
       id: row.id,
       parameters: {
         ...parameters,
         ...(canEdit && (imageUrl ? { imageUrl } : { imageUrls: imageUrls ?? { default: [] } })),
       },
+      ...(pricing ? { pricing } : {}),
+      ...(known?.releasedAt ? { releasedAt: known.releasedAt } : {}),
       type: 'image',
     };
   });

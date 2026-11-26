@@ -171,6 +171,7 @@ export const aiModelRouter = router({
             video: model.video,
             vision: model.vision,
           },
+          config: model.maxOutput ? { remoteMaxOutput: model.maxOutput } : undefined,
           contextWindowTokens: model.contextWindowTokens,
           description: model.description,
           displayName: model.displayName,

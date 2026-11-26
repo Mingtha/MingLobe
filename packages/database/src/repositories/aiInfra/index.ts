@@ -8,7 +8,12 @@ import type {
   ProviderConfig,
 } from '@lobechat/types';
 import { isEmpty } from 'es-toolkit/compat';
-import type { AIChatModelCard, AiProviderModelListItem, EnabledAiModel } from 'model-bank';
+import type {
+  AIChatModelCard,
+  AiModelSettings,
+  AiProviderModelListItem,
+  EnabledAiModel,
+} from 'model-bank';
 import {
   AiModelSourceEnum,
   findModelCard,
@@ -29,6 +34,16 @@ import type { LobeChatDatabase } from '../../type';
 type DecryptUserKeyVaults = (encryptKeyVaultsStr: string | null) => Promise<any>;
 
 const normalizeProvider = (provider: string) => provider.toLowerCase();
+
+const withGatewayControls = (settings?: AiModelSettings | null) => {
+  if (!Array.isArray(settings?.gatewayExtendParams)) return settings;
+  const { extendParams, gatewayExtendParams } = settings;
+  return {
+    ...settings,
+    extendParams:
+      extendParams?.filter((param) => gatewayExtendParams.includes(param)) ?? gatewayExtendParams,
+  };
+};
 
 // Only inject settings during read; add or remove search-related fields in settings based on abilities.search
 const injectSearchSettings = (providerId: string, item: any) => {
@@ -179,11 +194,14 @@ export class AiInfraRepos {
               displayName: user?.displayName || item.displayName,
               enabled: typeof user.enabled === 'boolean' ? user.enabled : item.enabled,
               id: item.id,
+              maxOutput: user.config?.remoteMaxOutput ?? item.maxOutput,
               pricing: user.pricing || item.pricing,
               providerId: provider.id,
               settings: isEmpty(user.settings)
                 ? item.settings
-                : merge(item.settings || {}, user.settings || {}),
+                : Array.isArray(user.settings?.gatewayExtendParams)
+                  ? withGatewayControls(user.settings)
+                  : merge(item.settings || {}, user.settings || {}),
               sort: user.sort ?? undefined,
               type: normalizeAiModelType(user.type || item.type),
             };
@@ -371,6 +389,11 @@ export class AiInfraRepos {
       (await this.fetchBuiltinModels(providerId)) || [];
     // Not modifying search settings here doesn't affect usage, but done for data consistency on get
     let mergedModel = mergeArrayById(defaultModels, aiModels) as AiProviderModelListItem[];
+    const gatewaySettings = new Map(
+      aiModels
+        .filter(({ settings }) => settings?.gatewayExtendParams)
+        .map(({ id, settings }) => [id, settings]),
+    );
 
     // Model type (chat/video/image/embedding/tts/stt) should always come from builtin config,
     // because remote-fetched models from provider API (e.g. OpenAI /v1/models) don't return
@@ -406,7 +429,11 @@ export class AiInfraRepos {
     );
 
     let list = mergedModel.map((m) =>
-      injectSearchSettings(providerId, m),
+      injectSearchSettings(providerId, {
+        ...m,
+        ...(m.config?.remoteMaxOutput !== undefined && { maxOutput: m.config.remoteMaxOutput }),
+        settings: withGatewayControls(gatewaySettings.get(m.id) ?? m.settings),
+      }),
     ) as AiProviderModelListItem[];
 
     if (typeof options?.enabled === 'boolean') {
@@ -445,11 +472,24 @@ export class AiInfraRepos {
   private withBankCard = async <T extends Record<string, any> & { id: string; providerId: string }>(
     row: T,
   ): Promise<T> => {
-    const card = findModelCard(await this.getModelBankModels(), row.id, row.providerId);
-    if (!card) return row;
+    const card = findModelCard(
+      await this.getModelBankModels(),
+      row.id,
+      row.providerId,
+      normalizeAiModelType(row.type),
+    );
+    const maxOutput = row.config?.remoteMaxOutput ?? card?.maxOutput;
+    if (!card) {
+      return {
+        ...row,
+        ...(maxOutput !== undefined && { maxOutput }),
+        ...(row.settings && { settings: withGatewayControls(row.settings) }),
+      };
+    }
 
-    const isRemoteMagpie =
-      row.providerId === ModelProvider.Magpie && row.source === AiModelSourceEnum.Remote;
+    const hasGatewaySettings =
+      row.source === AiModelSourceEnum.Remote &&
+      (row.providerId === ModelProvider.Magpie || Array.isArray(row.settings?.gatewayExtendParams));
 
     return {
       ...card,
@@ -457,16 +497,20 @@ export class AiInfraRepos {
       abilities: !isEmpty(row.abilities) ? row.abilities : card.abilities || {},
       config: !isEmpty(row.config) ? merge(card.config || {}, row.config) : card.config,
       contextWindowTokens:
-        typeof row.contextWindowTokens === 'number'
+        typeof row.contextWindowTokens === 'number' && row.contextWindowTokens > 0
           ? row.contextWindowTokens
           : card.contextWindowTokens,
+      description: row.description || card.description,
       // A fetched row's name defaults to its raw id, which is no admin choice
       displayName:
         row.displayName && row.displayName !== row.id ? row.displayName : card.displayName,
+      maxOutput,
+      parameters: !isEmpty(row.parameters) ? row.parameters : card.parameters,
       pricing: row.pricing || card.pricing,
-      // Magpie already resolved the supported controls, including when no controls apply.
-      settings: isRemoteMagpie
-        ? row.settings
+      releasedAt: row.releasedAt || card.releasedAt,
+      // The gateway already resolved the supported controls, including an empty set.
+      settings: hasGatewaySettings
+        ? withGatewayControls(row.settings)
         : isEmpty(row.settings)
           ? card.settings
           : merge(card.settings || {}, row.settings),

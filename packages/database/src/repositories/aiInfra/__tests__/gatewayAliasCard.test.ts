@@ -104,6 +104,38 @@ describe('AiInfraRepos gateway alias models', () => {
     expect(model.abilities).toEqual({ functionCall: false, reasoning: false });
   });
 
+  it('honors an empty gateway control list without requiring a reasoning-level list', async () => {
+    vi.spyOn(repo.aiModelModel, 'getAllModels').mockResolvedValue([
+      {
+        enabled: true,
+        id: 'codex/gpt-6.1-sol',
+        providerId: 'openai',
+        settings: { extendParams: ['textVerbosity'], gatewayExtendParams: [] },
+        source: 'remote',
+        type: 'chat',
+      },
+    ] as EnabledAiModel[]);
+
+    const [model] = await repo.getEnabledModels();
+    expect(model.settings?.extendParams).toEqual([]);
+  });
+
+  it('keeps controls that the admin explicitly hid hidden', async () => {
+    vi.spyOn(repo.aiModelModel, 'getAllModels').mockResolvedValue([
+      {
+        enabled: true,
+        id: 'codex/gpt-6.1-sol',
+        providerId: 'openai',
+        settings: { extendParams: [], gatewayExtendParams: ['textVerbosity'] },
+        source: 'remote',
+        type: 'chat',
+      },
+    ] as EnabledAiModel[]);
+
+    const [model] = await repo.getEnabledModels();
+    expect(model.settings?.extendParams).toEqual([]);
+  });
+
   // With no builtin catalog, a fetched bank model is a plain DB row and must still get its card
   it('lets an unprefixed fetched model inherit its bank card', async () => {
     vi.spyOn(repo.aiModelModel, 'getAllModels').mockResolvedValue([
@@ -116,6 +148,47 @@ describe('AiInfraRepos gateway alias models', () => {
       displayName: 'GPT-6.1 Sol',
       settings: { extendParams: ['gpt6ReasoningEffort', 'textVerbosity'] },
     });
+  });
+
+  it('fills zero context window and empty description/parameters/releasedAt from the bank card', async () => {
+    vi.spyOn(repo as any, 'getModelBankModels').mockResolvedValue([
+      {
+        ...bankCard,
+        description: 'Official Sol',
+        pricing: {
+          units: [{ name: 'textInput', rate: 2, strategy: 'fixed', unit: 'millionTokens' }],
+        },
+        releasedAt: '2026-09-29',
+      },
+    ]);
+    vi.spyOn(repo.aiModelModel, 'getAllModels').mockResolvedValue([
+      {
+        abilities: {},
+        config: { remoteMaxOutput: 32_768 },
+        contextWindowTokens: 0,
+        description: '',
+        displayName: 'codex/gpt-6.1-sol',
+        enabled: true,
+        id: 'codex/gpt-6.1-sol',
+        parameters: {},
+        providerId: 'google',
+        releasedAt: null,
+        type: 'chat',
+      },
+    ] as unknown as EnabledAiModel[]);
+    vi.spyOn(repo, 'getAiProviderList').mockResolvedValue([
+      { enabled: true, id: 'google', source: 'builtin' },
+    ] as AiProviderListItem[]);
+
+    const [model] = await repo.getEnabledModels();
+    expect(model).toMatchObject({
+      contextWindowTokens: 872_000,
+      description: 'Official Sol',
+      displayName: 'GPT-6.1 Sol',
+      maxOutput: 32_768,
+      releasedAt: '2026-09-29',
+    });
+    expect(model.pricing).toBeDefined();
   });
 
   it('leaves unprefixed custom models untouched', async () => {

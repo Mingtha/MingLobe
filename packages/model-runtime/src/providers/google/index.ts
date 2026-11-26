@@ -51,6 +51,8 @@ import {
   createSignatureScope,
   getRuntimeSignatureScopeSource,
 } from '../../utils/signatureScope';
+import type { MagpieModelCard } from '../magpie/catalogMetadata';
+import { isMagpieCatalogRow } from '../magpie/catalogMetadata';
 import { createGoogleImage } from './createImage';
 import { createGeminiSpeech } from './createSpeech';
 import { createGoogleVideo, isGeminiOmniVideoModel, pollGoogleVideoOperation } from './createVideo';
@@ -87,6 +89,7 @@ const normalizeThinkingConfig = (config?: ThinkingConfig): ThinkingConfig | unde
 };
 
 export interface GoogleModelCard {
+  description?: string;
   displayName: string;
   inputTokenLimit: number;
   name: string;
@@ -633,14 +636,51 @@ export class LobeGoogleAI implements LobeRuntimeAI {
         }
       } while (pageToken);
 
+      // Magpie's Gemini-compatible list only labels models; its same-origin OpenAI
+      // list carries the actual route limits. Keep the Gemini list as the source of IDs.
+      const gatewayRows = new Map<string, MagpieModelCard>();
+      const magpieModels = modelList.filter(
+        ({ description }) => typeof description === 'string' && description.endsWith(' via magpie'),
+      );
+      if (magpieModels.length) {
+        const signal = AbortSignal.timeout(5000);
+        try {
+          const response = await fetch(`${this.baseURL}/v1/models`, {
+            headers: { Authorization: `Bearer ${this.apiKey}` },
+            redirect: 'error',
+            signal: options?.signal ? AbortSignal.any([options.signal, signal]) : signal,
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const { data } = await response.json();
+          if (!Array.isArray(data)) throw new Error('Invalid Magpie metadata');
+          for (const row of data) {
+            if (typeof row?.id === 'string' && isMagpieCatalogRow(row))
+              gatewayRows.set(row.id, row);
+          }
+          if (
+            options?.requireComplete &&
+            magpieModels.some(({ name }) => !gatewayRows.has(name.replace(/^models\//, '')))
+          ) {
+            throw new Error('Incomplete Magpie model metadata');
+          }
+        } catch (error) {
+          if (options?.requireComplete || options?.signal?.aborted) throw error;
+          log('Magpie model metadata unavailable: %O', error);
+        }
+      }
+
       const processedModels = modelList.map((model) => {
         const id = model.name.replace(/^models\//, '');
+        const gateway = magpieModels.includes(model) ? gatewayRows.get(id) : undefined;
+        const totalTokens = (model.inputTokenLimit || 0) + (model.outputTokenLimit || 0);
 
         return {
-          contextWindowTokens: (model.inputTokenLimit || 0) + (model.outputTokenLimit || 0),
+          contextWindowTokens: totalTokens > 0 ? totalTokens : undefined,
+          description: gateway?.description ?? model.description,
           displayName: model.displayName || id,
-          id,
           maxOutput: model.outputTokenLimit || undefined,
+          ...gateway,
+          id,
         };
       });
 

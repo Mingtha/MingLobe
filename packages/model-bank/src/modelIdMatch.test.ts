@@ -32,14 +32,56 @@ describe('findModelCard', () => {
     expect(findModelCard(cards, 'anthropic/claude-opus-5-5')?.tag).toBe('openrouter');
   });
 
-  it('matches confirmed Magpie aliases without changing the request ID or other providers', () => {
-    const deepseek = { id: 'deepseek-flash', providerId: 'deepseek' };
-    const banana = { id: 'gemini-3-pro-image-preview:image', providerId: 'google' };
+  it('prefers an official card over a non-official card when falling back across providers', () => {
+    const unofficial = { id: 'gpt-6.1-terra', providerId: 'chatgpt', tag: 'chatgpt' };
+    const official = {
+      id: 'gpt-6.1-terra',
+      isOfficial: true,
+      providerId: 'openai',
+      tag: 'openai',
+    };
+    expect(findModelCard([unofficial, official], 'codex/gpt-6.1-terra', 'anthropic')?.tag).toBe(
+      'openai',
+    );
+  });
+
+  it('matches confirmed gateway aliases across providers without changing the request ID', () => {
+    const deepseek = { id: 'deepseek-flash', isOfficial: true, providerId: 'deepseek' };
+    const banana = {
+      id: 'gemini-3-pro-image-preview:image',
+      isOfficial: true,
+      providerId: 'google',
+      type: 'image',
+    };
     const id = 'fastai/deepseek-v4.1-flash-1017';
     expect(findModelCard([deepseek, banana], id, 'magpie')).toBe(deepseek);
     expect(findModelCard([deepseek], 'group/auto-deepseek-v4-1-flash', 'magpie')).toBe(deepseek);
-    expect(findModelCard([deepseek], id, 'openai')).toBeUndefined();
-    expect(findModelCard([banana], 'ai-studio/gemini-3-pro-image', 'magpie')).toBe(banana);
+    expect(findModelCard([deepseek], id, 'openai')).toBe(deepseek);
+    expect(findModelCard([banana], 'ai-studio/gemini-3-pro-image', 'magpie', 'image')).toBe(banana);
+  });
+
+  it('matches an image card with :image suffix when type is image', () => {
+    const chat = {
+      id: 'gemini-nano-banana-2.1',
+      isOfficial: true,
+      providerId: 'google',
+      type: 'chat',
+    };
+    const image = {
+      id: 'gemini-nano-banana-2.1:image',
+      isOfficial: true,
+      providerId: 'google',
+      type: 'image',
+    };
+    expect(
+      findModelCard([chat, image], 'ai-studio/gemini-nano-banana-2.1', 'magpie', 'image'),
+    ).toBe(image);
+  });
+
+  it('does not fall back to a chat card for an unmatched image ID', () => {
+    expect(
+      findModelCard([{ ...cards[0], type: 'chat' }], cards[0].id, 'openai', 'image'),
+    ).toBeUndefined();
   });
 
   it('returns undefined when neither id is known', () => {

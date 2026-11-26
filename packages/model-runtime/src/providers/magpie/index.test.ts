@@ -188,7 +188,8 @@ describe('the model list magpie serves', () => {
       vision: true,
     });
     expect(card.search).toBe(false);
-    expect(card.settings).toBeUndefined();
+    expect(card.settings?.reasoningLevels).toEqual([]);
+    expect(card.settings?.extendParams).toBeUndefined();
   });
 
   it('uses the supported Gemini thinking controls even when the model bank lacks the model', async () => {
@@ -501,6 +502,45 @@ describe('the model list magpie serves', () => {
     });
     expect(gemini.settings?.extendParams).toEqual(['thinkingLevel5']);
     expect(unknown.functionCall).toBe(false);
+  });
+
+  it('converts gateway per-token pricing and preserves image card metadata and DeepSeek V4 Pro levels', async () => {
+    const [deepseekPro, banana] = await load([
+      model({
+        id: 'fastai/deepseek-v4-pro',
+        pricing: {
+          completion: '0.00000198',
+          input_cache_read: '0.000000022',
+          prompt: '0.00000066',
+        },
+        reasoning: true,
+        reasoning_levels: ['low', 'high', 'max'],
+      }),
+      model({
+        id: 'ai-studio/gemini-nano-banana-2.1',
+        kind: 'image',
+        supported_endpoint_types: ['image-generation', 'image-edit'],
+      }),
+    ]);
+
+    expect(deepseekPro).toMatchObject({
+      id: 'fastai/deepseek-v4-pro',
+      pricing: {
+        units: [
+          { name: 'textInput', rate: 0.66, strategy: 'fixed', unit: 'millionTokens' },
+          { name: 'textOutput', rate: 1.98, strategy: 'fixed', unit: 'millionTokens' },
+          { name: 'textInput_cacheRead', rate: 0.022, strategy: 'fixed', unit: 'millionTokens' },
+        ],
+      },
+      settings: { reasoningLevels: ['low', 'high', 'max'] },
+    });
+    expect(banana).toMatchObject({
+      id: 'ai-studio/gemini-nano-banana-2.1',
+      releasedAt: '2026-10-06',
+      type: 'image',
+    });
+    expect(banana.description).toBeTruthy();
+    expect(banana.pricing).toBeUndefined();
   });
 
   it('matches a dated snapshot to an entry for the same version without changing its ID', async () => {

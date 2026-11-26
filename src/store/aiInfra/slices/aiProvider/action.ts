@@ -99,6 +99,7 @@ export type ProviderModelListItem = {
   displayName: string;
   id: string;
   knowledgeCutoff?: string;
+  maxOutput?: number;
   parameters?: ModelParamsSchema;
   pricePerImage?: number;
   pricePerVideo?: number;
@@ -167,6 +168,7 @@ export const normalizeChatModel = async (model: EnabledAiModel): Promise<Provide
     contextWindowTokens: model.contextWindowTokens,
     displayName: model.displayName ?? '',
     id: model.id,
+    ...(model.maxOutput !== undefined && { maxOutput: model.maxOutput }),
     releasedAt: model.releasedAt,
     ...(description && { description }),
     ...(knowledgeCutoff && { knowledgeCutoff }),

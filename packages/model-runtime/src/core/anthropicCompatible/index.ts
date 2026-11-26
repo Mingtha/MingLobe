@@ -287,9 +287,9 @@ export const createDefaultAnthropicModels = async ({
   }>;
 
   const standardModelList = modelList.map((model) => ({
+    ...model,
     created: model.created_at,
     displayName: model.display_name,
-    id: model.id,
   }));
 
   return processModelList(standardModelList, MODEL_LIST_CONFIGS.anthropic, 'anthropic');

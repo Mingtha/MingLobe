@@ -528,6 +528,9 @@ export interface AiModelConfig {
    * qwen series model enabled search
    */
   enabledSearch?: boolean;
+
+  /** Output token limit from the remote provider catalog. */
+  remoteMaxOutput?: number;
 }
 
 export type ModelSearchImplementType = 'tool' | 'params' | 'internal';
@@ -589,6 +592,10 @@ export interface AiModelSettings {
    */
   disabledParams?: DisabledParamType[];
   extendParams?: ExtendParamsType[];
+  /** Controls resolved from a compatible gateway catalog, separate from admin settings. */
+  gatewayExtendParams?: ExtendParamsType[];
+  /** Gateway-reported levels, including ones without a matching LobeHub preset. */
+  reasoningLevels?: string[];
   /**
    * How the model layer implements search
    */
@@ -821,6 +828,7 @@ export interface AiProviderModelListItem {
   generation?: string;
   id: string;
   knowledgeCutoff?: string;
+  maxOutput?: number;
   parameters?: ModelParamsSchema;
   pricing?: Pricing;
   releasedAt?: string;
