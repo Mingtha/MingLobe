@@ -2,6 +2,8 @@
 
 Guidelines for using AI coding agents in this opensource LobeHub repository.
 
+维护 MingLobe 自部署 fork 时，先读 [MINGLOBE.md](MINGLOBE.md)，了解定制架构、核心不变量、上游合并底线与发版边界。
+
 ## Tech Stack
 
 - Next.js 16 + React 19 + TypeScript

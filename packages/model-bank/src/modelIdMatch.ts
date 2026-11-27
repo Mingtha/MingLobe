@@ -6,12 +6,14 @@ export const stripModelIdPrefix = (id: string) => id.slice(id.lastIndexOf('/') +
 
 const MAGPIE_CATALOG_ALIASES: Readonly<Record<string, string>> = {
   // https://api-docs.deepseek.com/quick_start/pricing
+  '6.2-sol': 'gpt-6.2-sol',
   'deepseek-v4.1-flash': 'deepseek-flash',
   'deepseek-v4.1-flash-1017': 'deepseek-flash',
   'deepseek-v4-1-flash': 'deepseek-flash',
   'deepseek-v4-1-flash-1017': 'deepseek-flash',
   'claude-opus-4-6-thinking': 'claude-opus-4-6',
   'gemini-3-pro-image': 'gemini-3-pro-image-preview:image',
+  'gpt-oss-120b-medium': 'gpt-oss-120b',
 };
 
 export const getMagpieCatalogAlias = (modelId: string): string | undefined => {

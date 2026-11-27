@@ -13,8 +13,8 @@ import type {
   AITTSModelCard,
   AIVideoModelCard,
 } from '../../types/aiModel';
-
 import { gptImage26Schema } from './gptImage26Parameters';
+import { gptImageGatewayAliasModels } from './gptImageGatewayAliases';
 
 /** OpenAI cards for endpoints other than chat and decisions; `allModels` lives in `./index`. */
 
@@ -154,6 +154,7 @@ export const openaiASRModels: AIASRModelCard[] = [
 
 // Image generation models
 export const openaiImageModels: AIImageModelCard[] = [
+  ...gptImageGatewayAliasModels,
   {
     description:
       'GPT Image 2.6 Sunburst generates and edits images from text and image inputs for detailed compositions and precise visual editing.',

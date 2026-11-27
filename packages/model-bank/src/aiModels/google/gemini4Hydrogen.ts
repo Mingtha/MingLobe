@@ -32,6 +32,7 @@ export const gemini4HydrogenChatModel: AIChatModelCard = {
       { name: 'textOutput', rate: 7.5, strategy: 'fixed', unit: 'millionTokens' },
     ],
   },
+  releasedAt: '2026-11-12',
   settings: {
     extendParams: ['thinkingLevel5', 'urlContext'],
     searchImpl: 'params',

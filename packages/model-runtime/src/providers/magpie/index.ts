@@ -11,7 +11,7 @@ import OpenAI from 'openai';
 
 import type { OpenAICompatibleFactoryOptions } from '../../core/openaiCompatible';
 import { createOpenAICompatibleRuntime } from '../../core/openaiCompatible';
-import type { ChatStreamPayload } from '../../types';
+import type { ChatStreamPayload, ModelListOptions } from '../../types';
 import { processMultiProviderModelList } from '../../utils/modelParse';
 import type { MagpieModelCard } from './catalogMetadata';
 import {
@@ -84,6 +84,7 @@ const findKnownModel = (
     key,
     key.replace(/[-@](?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/, ''),
     key.replace(/-thinking$/, ''),
+    key.replace(/-(?:low|medium|high|xhigh|max)$/, ''),
     `${key}-preview`,
   ];
 
@@ -93,18 +94,32 @@ const findKnownModel = (
   }
 };
 
+// Presets that serialize directly to `reasoning_effort`, ordered from widest to narrowest
+// so any gateway model declaring `reasoning_levels` gets the fullest control it truly supports.
+const GENERIC_REASONING_EFFORT_FALLBACKS: (keyof typeof MODEL_REASONING_PARAM_LEVELS)[] = [
+  'gpt6ReasoningEffort',
+  'codexMaxReasoningEffort',
+  'reasoningEffort',
+  'kimiK3ReasoningEffort',
+  'glm5_2ReasoningEffort',
+  'step3_5ReasoningEffort',
+];
+
 const fallbackReasoningParam = (model: MagpieModelCard) => {
   const key = magpieModelKey(model.id);
   const levels = reasoningLevels(model);
   if (!levels?.length) return;
 
-  const candidates: (keyof typeof MODEL_REASONING_PARAM_LEVELS)[] = /^deepseek-v4(?:-|$)/.test(key)
-    ? ['deepseekV4GAReasoningEffort', 'deepseekV4ReasoningEffort']
-    : key.startsWith('gemini-')
-      ? ['thinkingLevel5', 'thinkingLevel', 'thinkingLevel3', 'thinkingLevel4', 'thinkingLevel2']
-      : /^gpt-6(?:-|$)/.test(key)
-        ? ['gpt6ReasoningEffort']
-        : [];
+  const familyCandidates: (keyof typeof MODEL_REASONING_PARAM_LEVELS)[] =
+    /^deepseek-v4(?:-|$)/.test(key)
+      ? ['deepseekV4GAReasoningEffort', 'deepseekV4ReasoningEffort']
+      : key.startsWith('gemini-')
+        ? ['thinkingLevel5', 'thinkingLevel', 'thinkingLevel3', 'thinkingLevel4', 'thinkingLevel2']
+        : /^gpt-6(?:-|$)/.test(key)
+          ? ['gpt6ReasoningEffort']
+          : [];
+
+  const candidates = [...new Set([...familyCandidates, ...GENERIC_REASONING_EFFORT_FALLBACKS])];
 
   // Only expose a preset if the gateway supports every option it would offer.
   return candidates.find((param) =>
@@ -167,12 +182,19 @@ const knownSettings = (
  * magpie leaves unsaid, so a model magpie lists without one still takes tool
  * calls as its vendor's entry says. Video models are not imported.
  */
-const fetchMagpieModels = async (client: OpenAI): Promise<ChatModelCard[]> => {
+const fetchMagpieModels = async (
+  client: OpenAI,
+  listOptions?: ModelListOptions,
+): Promise<ChatModelCard[]> => {
   // Refresh holds the catalog lock while the gateway responds; bound the HTTP request.
+  const timeoutSignal = AbortSignal.timeout(10_000);
+  const signal = listOptions?.signal
+    ? AbortSignal.any([listOptions.signal, timeoutSignal])
+    : timeoutSignal;
   const response = await client.models.list({
     maxRetries: 0,
     query: { kind: 'all' },
-    signal: AbortSignal.timeout(10_000),
+    signal,
   });
   const rows = response.data as unknown as MagpieModelCard[];
   if (
@@ -290,15 +312,20 @@ const fetchMagpieModels = async (client: OpenAI): Promise<ChatModelCard[]> => {
       .filter(({ type }) => type === 'chat')
       .map((card) => {
         const routed = routedChats.get(card.id);
-        return { ...card, audio: routed?.audio, settings: routed?.settings };
+        return {
+          ...card,
+          audio: routed?.audio,
+          ...(routed?.files !== undefined ? { files: routed.files } : {}),
+          settings: routed?.settings,
+        };
       }),
     ...unique.filter(({ type }) => type === 'image'),
   ];
 };
 
-const mapMagpieThinkingLevel = ({ thinkingLevel, ...payload }: ChatStreamPayload) => ({
+const mapMagpieThinkingLevel = ({ effort, thinkingLevel, ...payload }: ChatStreamPayload) => ({
   ...payload,
-  reasoning_effort: payload.reasoning_effort ?? thinkingLevel,
+  reasoning_effort: payload.reasoning_effort ?? thinkingLevel ?? effort,
 });
 
 export const params = {
@@ -330,7 +357,7 @@ export const params = {
     chatCompletion: () => process.env.DEBUG_MAGPIE_CHAT_COMPLETION === '1',
     responses: () => process.env.DEBUG_MAGPIE_RESPONSES === '1',
   },
-  models: async ({ client }: { client: OpenAI }) => fetchMagpieModels(client),
+  models: async ({ client, listOptions }) => fetchMagpieModels(client, listOptions),
   provider: ModelProvider.Magpie,
   responses: { handlePayload: mapMagpieThinkingLevel },
 } satisfies OpenAICompatibleFactoryOptions;

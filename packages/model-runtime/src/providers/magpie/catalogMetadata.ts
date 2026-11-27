@@ -160,6 +160,7 @@ export const fromMagpie = (model: MagpieModelCard): Partial<ChatModelCard> => {
     ...(pricing ? { pricing } : {}),
     ...(Array.isArray(input) && {
       audio: input.includes('audio'),
+      ...(input.includes('pdf') || input.includes('file') ? { files: true } : {}),
       video: input.includes('video'),
       vision: input.includes('image'),
     }),

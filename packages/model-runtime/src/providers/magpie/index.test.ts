@@ -613,4 +613,94 @@ describe('the model list magpie serves', () => {
 
     expect(listModels).toHaveBeenCalledTimes(1);
   });
+
+  it('propagates caller abort signal to the gateway models request', async () => {
+    const controller = new AbortController();
+    controller.abort(new Error('caller cancelled'));
+
+    await expect(new LobeMagpieAI({}).models({ signal: controller.signal })).rejects.toThrow(
+      /aborted/i,
+    );
+  });
+
+  it('fills reasoning controls, pdf file capability, and bare GPT Image 2.5/2.6 schemas from gateway metadata', async () => {
+    const cards = await load([
+      model({
+        id: 'agy-cli/claude-opus-5-5',
+        reasoning: true,
+        reasoning_levels: ['low', 'medium', 'high'],
+        supported_parameters: ['tools', 'reasoning'],
+      }),
+      model({
+        id: 'fastai/deepseek-v4-pro',
+        reasoning: true,
+        reasoning_levels: ['low', 'high', 'max'],
+        supported_parameters: ['tools', 'reasoning'],
+      }),
+      model({
+        id: 'group/6.2-sol',
+        modalities: { input: ['text', 'image', 'pdf'] },
+        reasoning: true,
+        reasoning_levels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+        supported_parameters: ['tools', 'reasoning'],
+      }),
+      model({
+        id: 'agy-cli/gpt-oss-120b-medium',
+        reasoning: false,
+        reasoning_levels: [],
+        supported_parameters: ['tools'],
+      }),
+      model({
+        id: 'fastai/gpt-image-2.5',
+        kind: 'image',
+        supported_endpoint_types: ['image-generation'],
+      }),
+      model({
+        id: 'fastai/gpt-image-2.6',
+        kind: 'image',
+        supported_endpoint_types: ['image-generation'],
+      }),
+    ]);
+
+    const byId = new Map(cards.map((c) => [c.id, c]));
+
+    expect(byId.get('agy-cli/claude-opus-5-5')?.settings?.extendParams).toEqual([
+      'disableContextCaching',
+      'reasoningEffort',
+    ]);
+    expect(byId.get('fastai/deepseek-v4-pro')?.settings?.extendParams).toEqual([
+      'kimiK3ReasoningEffort',
+    ]);
+    expect(byId.get('group/6.2-sol')).toMatchObject({
+      files: true,
+      releasedAt: '2026-11-17',
+      settings: { extendParams: ['gpt6ReasoningEffort'] },
+    });
+    expect(byId.get('agy-cli/gpt-oss-120b-medium')).toMatchObject({
+      reasoning: false,
+    });
+    expect(byId.get('agy-cli/gpt-oss-120b-medium')?.description).toBeTruthy();
+    expect(byId.get('fastai/gpt-image-2.5')).toMatchObject({
+      releasedAt: '2026-09-08',
+      type: 'image',
+    });
+    expect(Object.keys(byId.get('fastai/gpt-image-2.5')?.parameters ?? {})).toEqual([
+      'prompt',
+      'size',
+    ]);
+    expect(byId.get('fastai/gpt-image-2.6')).toMatchObject({
+      releasedAt: '2026-11-04',
+      type: 'image',
+    });
+    expect(Object.keys(byId.get('fastai/gpt-image-2.6')?.parameters ?? {})).toEqual(
+      expect.arrayContaining([
+        'frameCount',
+        'frameDurationMs',
+        'outputFormat',
+        'prompt',
+        'quality',
+        'size',
+      ]),
+    );
+  });
 });
