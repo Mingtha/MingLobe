@@ -1,6 +1,7 @@
 import type { LobeChatDatabase } from '@lobechat/database';
 import type { ModelCardFacts, ModelParamsProviders } from '@lobechat/mecha';
 import type { AiModelConfig, LobeDefaultAiModelListItem } from 'model-bank';
+import { resolveGatewayExtendParams } from 'model-bank';
 
 import { AiModelModel } from '@/database/models/aiModel';
 import { TopicModel } from '@/database/models/topic';
@@ -74,7 +75,7 @@ export const createServerModelParamsProviders = ({
         // transport injects the catalog default instead of the user's endpoint.
         deploymentName: (row.config as AiModelConfig | null)?.deploymentName ?? null,
         displayName: row.displayName,
-        extendParams: row.settings?.extendParams ?? undefined,
+        extendParams: resolveGatewayExtendParams(row.settings),
       };
     },
   };

@@ -1,6 +1,7 @@
 import { readFrozenModelFacts } from '@lobechat/mecha';
 import debug from 'debug';
 import type { AiModelConfig, ModelAbilities } from 'model-bank';
+import { resolveGatewayExtendParams } from 'model-bank';
 
 import type { loadModels } from '@/business/client/model-bank/loadModels';
 import { AiModelModel } from '@/database/models/aiModel';
@@ -97,7 +98,7 @@ export const resolveModelContext = async (
               deploymentName:
                 (activeModelMetadata.config as AiModelConfig | null)?.deploymentName ?? null,
               displayName: activeModelMetadata.displayName,
-              extendParams: activeModelMetadata.settings?.extendParams ?? undefined,
+              extendParams: resolveGatewayExtendParams(activeModelMetadata.settings),
             }
           : null,
     },

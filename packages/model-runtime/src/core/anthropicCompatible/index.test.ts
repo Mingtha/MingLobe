@@ -56,6 +56,37 @@ afterEach(() => {
   }
 });
 
+describe('full Anthropic catalog snapshots', () => {
+  const createRuntime = () => {
+    const Runtime = createAnthropicCompatibleRuntime(
+      createAnthropicCompatibleParams({ provider: 'anthropic' }),
+    );
+    return new Runtime({ apiKey: 'test-catalog-token' });
+  };
+
+  it('follows after_id and rejects any invalid page rather than returning a partial catalog', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    const firstPage = { data: [{ id: 'first' }], has_more: true, last_id: 'first' };
+    try {
+      fetch
+        .mockResolvedValueOnce(Response.json(firstPage))
+        .mockResolvedValueOnce(Response.json({ data: [{ id: 'second' }], has_more: false }))
+        .mockResolvedValueOnce(Response.json(firstPage))
+        .mockResolvedValueOnce(Response.json({}));
+
+      const runtime = createRuntime();
+      const models = await runtime.models({ requireComplete: true });
+      expect(models.map(({ id }) => id)).toEqual(['first', 'second']);
+      expect(String(fetch.mock.calls[1]?.[0])).toContain('after_id=first');
+      await expect(runtime.models({ requireComplete: true })).rejects.toThrow(
+        'Invalid Anthropic model catalog',
+      );
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+});
+
 describe('createDefaultAnthropicClient', () => {
   it('should include User-Agent header with current version', () => {
     MockedAnthropic.mockClear();

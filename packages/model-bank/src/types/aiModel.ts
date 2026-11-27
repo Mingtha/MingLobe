@@ -608,6 +608,15 @@ export interface AiModelSettings {
   ttsVoice?: string;
 }
 
+export const resolveGatewayExtendParams = (settings?: AiModelSettings | null) => {
+  const { extendParams, gatewayExtendParams } = settings ?? {};
+  if (!Array.isArray(gatewayExtendParams)) return extendParams;
+
+  return (
+    extendParams?.filter((param) => gatewayExtendParams.includes(param)) ?? gatewayExtendParams
+  );
+};
+
 export const ExtendParamsTypeSchema = z.enum([
   'reasoningBudgetToken',
   'reasoningBudgetToken32k',

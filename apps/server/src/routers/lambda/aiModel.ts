@@ -182,7 +182,7 @@ export const aiModelRouter = router({
           releasedAt: model.releasedAt,
           settings:
             provider === ModelProvider.Magpie
-              ? { ...model.settings, extendParams: model.settings?.extendParams ?? [] }
+              ? { ...model.settings, gatewayExtendParams: model.settings?.extendParams ?? [] }
               : model.settings,
           type: model.type ?? 'chat',
         }));

@@ -13,6 +13,7 @@ import type {
   ChatStreamPayload,
   GenerateObjectOptions,
   GenerateObjectPayload,
+  ModelListOptions,
 } from '../../types';
 import type { ILobeAgentRuntimeErrorType } from '../../types/error';
 import { AgentRuntimeErrorType } from '../../types/error';
@@ -120,6 +121,7 @@ export interface AnthropicCompatibleFactoryOptions<T extends Record<string, any>
     apiKey?: string;
     baseURL: string;
     client: Anthropic;
+    listOptions?: ModelListOptions;
   }) => Promise<ChatModelCard[]>;
   provider: string;
 }
@@ -258,33 +260,53 @@ export const handleDefaultAnthropicError = <T extends Record<string, any> = any>
 export const createDefaultAnthropicModels = async ({
   apiKey,
   baseURL,
+  listOptions,
 }: {
   apiKey?: string;
   baseURL: string;
   client?: Anthropic;
+  listOptions?: ModelListOptions;
 }): Promise<ChatModelCard[]> => {
   if (!apiKey) {
     throw new Error('Missing Anthropic API key for model listing');
   }
 
-  const response = await fetch(`${baseURL}/v1/models`, {
-    headers: {
-      'anthropic-version': '2023-06-01',
-      'x-api-key': `${apiKey}`,
-    },
-    method: 'GET',
-  });
+  const url = new URL(`${baseURL}/v1/models`);
+  const modelList: { created_at: string; display_name: string; id: string }[] = [];
+  const seenCursors = new Set<string>();
+  while (true) {
+    const response = await fetch(url.toString(), {
+      headers: {
+        'anthropic-version': '2023-06-01',
+        'x-api-key': apiKey,
+      },
+      method: 'GET',
+      ...(listOptions?.signal && { signal: listOptions.signal }),
+    });
 
-  if (!response.ok) {
-    throw new Error(`Failed to fetch Anthropic models: ${response.status} ${response.statusText}`);
+    if (!response.ok) {
+      throw new Error(
+        `Failed to fetch Anthropic models: ${response.status} ${response.statusText}`,
+      );
+    }
+
+    const page = await response.json();
+    if (!Array.isArray(page?.data)) throw new Error('Invalid Anthropic model catalog');
+    modelList.push(...page.data);
+    if (page.has_more === undefined || page.has_more === false) break;
+
+    const cursor = page.last_id;
+    if (
+      page.has_more !== true ||
+      typeof cursor !== 'string' ||
+      !cursor ||
+      seenCursors.has(cursor)
+    ) {
+      throw new Error('Invalid Anthropic model catalog pagination');
+    }
+    seenCursors.add(cursor);
+    url.searchParams.set('after_id', cursor);
   }
-
-  const json = await response.json();
-  const modelList = (json['data'] || []) as Array<{
-    created_at: string;
-    display_name: string;
-    id: string;
-  }>;
 
   const standardModelList = modelList.map((model) => ({
     ...model,
@@ -452,12 +474,13 @@ export const createAnthropicCompatibleRuntime = <T extends Record<string, any> =
       }
     }
 
-    async models() {
+    async models(listOptions?: ModelListOptions) {
       if (!models) return [];
       return models({
         apiKey: (this._options.apiKey as string) ?? undefined,
         baseURL: this.baseURL,
         client: this.client,
+        ...(listOptions && { listOptions }),
       });
     }
 

@@ -12,6 +12,7 @@ import {
 } from '@lobechat/mecha';
 import type { UIChatMessage } from '@lobechat/types';
 import type { AiModelConfig, LobeDefaultAiModelListItem } from 'model-bank';
+import { resolveGatewayExtendParams } from 'model-bank';
 
 import { loadModels } from '@/business/client/model-bank/loadModels';
 import type { AiModelModel } from '@/database/models/aiModel';
@@ -79,7 +80,7 @@ export const resolveModelExtendParamsForUser = async ({
               // catalog default instead of the user's endpoint.
               deploymentName: (row.config as AiModelConfig | null)?.deploymentName ?? null,
               displayName: row.displayName,
-              extendParams: row.settings?.extendParams ?? undefined,
+              extendParams: resolveGatewayExtendParams(row.settings),
             };
           },
         }

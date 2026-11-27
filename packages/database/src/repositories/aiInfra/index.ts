@@ -20,6 +20,7 @@ import {
   isAiModelVisible,
   ModelProvider,
   normalizeAiModelType,
+  resolveGatewayExtendParams,
   resolveModelSearchDefaultSettings,
 } from 'model-bank';
 import { DEFAULT_MODEL_PROVIDER_LIST } from 'model-bank/modelProviders';
@@ -37,12 +38,7 @@ const normalizeProvider = (provider: string) => provider.toLowerCase();
 
 const withGatewayControls = (settings?: AiModelSettings | null) => {
   if (!Array.isArray(settings?.gatewayExtendParams)) return settings;
-  const { extendParams, gatewayExtendParams } = settings;
-  return {
-    ...settings,
-    extendParams:
-      extendParams?.filter((param) => gatewayExtendParams.includes(param)) ?? gatewayExtendParams,
-  };
+  return { ...settings, extendParams: resolveGatewayExtendParams(settings) };
 };
 
 // Only inject settings during read; add or remove search-related fields in settings based on abilities.search

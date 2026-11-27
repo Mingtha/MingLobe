@@ -255,6 +255,18 @@ describe('LobeGithubCopilotAI', () => {
       expect(models).toEqual([]);
     });
 
+    it('rejects a full snapshot when the response omits the model array', async () => {
+      mockFetch.mockResolvedValueOnce({ json: async () => ({}), ok: true, status: 200 });
+      const runtime = new LobeGithubCopilotAI({
+        bearerToken: 'copilot-test-token',
+        bearerTokenExpiresAt: Date.now() + 60 * 60 * 1000,
+      });
+
+      await expect(runtime.models({ requireComplete: true })).rejects.toThrow(
+        'Invalid GitHub Copilot model catalog',
+      );
+    });
+
     it('should throw regular Error when models request fails', async () => {
       mockFetch.mockResolvedValueOnce({
         json: () => Promise.resolve({ error: { message: 'Copilot access denied' } }),

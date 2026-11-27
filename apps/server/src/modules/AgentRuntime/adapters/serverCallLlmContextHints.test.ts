@@ -512,6 +512,20 @@ describe('resolveServerCallLlmContextHints - model-instance reasoning config', (
     expect(hints.resolvedExtendParams).toEqual({});
   });
 
+  it('does not send reasoning fields when the gateway disables all controls', async () => {
+    findByIdAndProviderMock.mockResolvedValue({
+      settings: { extendParams: ['reasoningEffort'], gatewayExtendParams: [] },
+    });
+    getModelReasoningConfigMock.mockResolvedValue({ reasoningEffort: 'high' });
+
+    const hints = await resolveServerCallLlmContextHints(
+      contextHintsInput(createCtx(), llmPayload),
+    );
+
+    expect(hints.resolvedExtendParams).toEqual({});
+    expect(getModelReasoningConfigMock).not.toHaveBeenCalled();
+  });
+
   it('should skip the reasoning config DB read for models without reasoning extend params', async () => {
     const hints = await resolveServerCallLlmContextHints({
       ctx: createCtx(),

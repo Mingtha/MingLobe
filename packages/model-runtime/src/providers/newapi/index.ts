@@ -33,11 +33,13 @@ const fetchPricing = async (
   pricingUrl: string,
   apiKey: string,
   providerId = ModelProvider.NewAPI,
+  signal?: AbortSignal,
 ): Promise<NewAPIPricing[] | null> => {
   try {
     let res: Response;
     if (isBrowser()) {
-      res = await fetch(`/webapi/models/${encodeURIComponent(providerId)}/pricing`);
+      const path = `/webapi/models/${encodeURIComponent(providerId)}/pricing`;
+      res = await (signal ? fetch(path, { signal }) : fetch(path));
     } else {
       const fetchWithAuth = async (useAuth: boolean) => {
         const headers: Record<string, string> = {
@@ -46,7 +48,7 @@ const fetchPricing = async (
         if (useAuth && apiKey) {
           headers.Authorization = `Bearer ${apiKey}`;
         }
-        return fetch(pricingUrl, { headers });
+        return fetch(pricingUrl, { headers, ...(signal && { signal }) });
       };
 
       let usedAuth = true;
@@ -65,7 +67,7 @@ const fetchPricing = async (
     if (!res.ok) return null;
 
     const body = await res.json();
-    return body?.success && body?.data ? (body.data as NewAPIPricing[]) : null;
+    return body?.success && Array.isArray(body.data) ? (body.data as NewAPIPricing[]) : null;
   } catch {
     return null;
   }
@@ -79,14 +81,19 @@ export const params = {
     'X-Client': 'LobeHub',
   },
   id: ModelProvider.NewAPI,
-  models: async ({ client: openAIClient, options }) => {
+  models: async ({ client: openAIClient, listOptions, options }) => {
     const providerId =
       typeof options?.providerId === 'string' ? options.providerId : ModelProvider.NewAPI;
 
     // Get base URL (remove trailing API version paths like /v1, /v1beta, etc.)
     const baseURL = openAIClient.baseURL.replace(/\/v\d+[a-z]*\/?$/, '');
 
-    const modelsPage = (await openAIClient.models.list()) as any;
+    const modelsPage = await (listOptions?.signal
+      ? openAIClient.models.list({ signal: listOptions.signal })
+      : openAIClient.models.list());
+    if (listOptions?.requireComplete && !Array.isArray(modelsPage?.data)) {
+      throw new Error('Invalid NewAPI model catalog');
+    }
     const modelList: NewAPIModelCard[] = modelsPage.data || [];
 
     // Create a set of existing model IDs for quick lookup
@@ -99,8 +106,12 @@ export const params = {
       `${baseURL}/api/pricing`,
       openAIClient.apiKey || '',
       providerId,
+      listOptions?.signal,
     );
-    if (Array.isArray(pricingList)) {
+    if (listOptions?.requireComplete && !pricingList) {
+      throw new Error('Incomplete NewAPI model catalog: pricing catalog unavailable');
+    }
+    if (pricingList) {
       pricingList.forEach((pricing) => {
         pricingMap.set(pricing.model_name, pricing);
       });

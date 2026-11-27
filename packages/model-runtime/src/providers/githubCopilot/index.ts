@@ -12,7 +12,7 @@ import { convertOpenAIMessages } from '../../core/protocols/openaiChatCompletion
 import { OpenAIStream } from '../../core/protocols/openaiChatCompletions/stream';
 import { convertOpenAIResponseInputs } from '../../core/protocols/openaiResponses/inputs';
 import { OpenAIResponsesStream } from '../../core/protocols/openaiResponses/stream';
-import { type ChatMethodOptions, type ChatStreamPayload } from '../../types';
+import { type ChatMethodOptions, type ChatStreamPayload, type ModelListOptions } from '../../types';
 import { AgentRuntimeErrorType } from '../../types/error';
 import { AgentRuntimeError } from '../../utils/createError';
 import { debugPayload, debugResponse, debugStream } from '../../utils/debugStream';
@@ -441,7 +441,7 @@ export class LobeGithubCopilotAI implements LobeRuntimeAI {
     });
   }
 
-  async models(): Promise<ChatModelCard[]> {
+  async models(options?: ModelListOptions): Promise<ChatModelCard[]> {
     return this.executeWithRetry(
       async () => {
         const bearerToken =
@@ -470,9 +470,13 @@ export class LobeGithubCopilotAI implements LobeRuntimeAI {
         }
 
         const data = await response.json();
+        const models = data?.models ?? data?.data;
+        if (options?.requireComplete && !Array.isArray(models)) {
+          throw new Error('Invalid GitHub Copilot model catalog');
+        }
 
         // Transform Copilot models to ChatModelCard format
-        return (data.models || data.data || []).map((model: any) => ({
+        return (models ?? []).map((model: any) => ({
           displayName: model.name || model.id,
           enabled: true,
           id: model.id || model.name,

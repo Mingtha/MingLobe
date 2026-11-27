@@ -224,6 +224,7 @@ export class AiModelModel {
     if (normalizedValue.settings) {
       // Admin edits replace editable settings, not metadata from the gateway catalog.
       set.settings = sql`excluded.settings || jsonb_strip_nulls(jsonb_build_object(
+        'disabledParams', CASE WHEN ${providerId === ModelProvider.Magpie} THEN ai_models.settings->'disabledParams' END,
         'gatewayExtendParams', ai_models.settings->'gatewayExtendParams',
         'reasoningLevels', ai_models.settings->'reasoningLevels'
       ))`;
@@ -554,21 +555,24 @@ export class AiModelModel {
             THEN excluded.released_at
             ELSE ai_models.released_at
           END`,
-          settings: refreshMetadata
-            ? sql`CASE WHEN ${refreshRemoteFields} THEN excluded.settings ELSE ai_models.settings END`
-            : sql`CASE
-                WHEN (ai_models.source = 'remote' OR ai_models.source = 'custom' OR ai_models.source IS NULL)
-                  AND (ai_models.settings IS NULL OR ai_models.settings = '{}'::jsonb)
-                  AND excluded.settings IS NOT NULL
-                  AND excluded.settings != '{}'::jsonb
-                THEN excluded.settings
-                WHEN ${fullRemoteSnapshot} AND ai_models.source = 'remote' AND excluded.settings ? 'gatewayExtendParams'
-                THEN (ai_models.settings - 'reasoningLevels') || jsonb_strip_nulls(jsonb_build_object(
-                  'gatewayExtendParams', excluded.settings->'gatewayExtendParams',
-                  'reasoningLevels', excluded.settings->'reasoningLevels'
-                ))
-                ELSE ai_models.settings
-              END`,
+          settings: sql`CASE
+            WHEN (ai_models.source = 'remote' OR ai_models.source = 'custom' OR ai_models.source IS NULL)
+              AND (ai_models.settings IS NULL OR ai_models.settings = '{}'::jsonb)
+              AND excluded.settings IS NOT NULL
+              AND excluded.settings != '{}'::jsonb
+            THEN excluded.settings
+            WHEN ${fullRemoteSnapshot} AND (ai_models.source = 'remote' OR ai_models.source IS NULL)
+              AND excluded.settings ? 'gatewayExtendParams'
+            THEN (COALESCE(ai_models.settings, '{}'::jsonb) - (CASE
+                WHEN ${refreshMetadata} THEN ARRAY['reasoningLevels', 'disabledParams']
+                ELSE ARRAY['reasoningLevels']
+              END)) || jsonb_strip_nulls(jsonb_build_object(
+                'disabledParams', CASE WHEN ${refreshMetadata} THEN excluded.settings->'disabledParams' END,
+                'gatewayExtendParams', excluded.settings->'gatewayExtendParams',
+                'reasoningLevels', excluded.settings->'reasoningLevels'
+              ))
+            ELSE ai_models.settings
+          END`,
           type: sql`CASE
             WHEN ${refreshRemoteFields} THEN excluded.type
             WHEN (ai_models.source = 'remote' OR ai_models.source = 'custom' OR ai_models.source IS NULL) AND excluded.type IS NOT NULL AND excluded.type != 'chat'

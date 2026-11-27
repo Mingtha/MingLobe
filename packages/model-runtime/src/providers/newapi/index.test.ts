@@ -353,6 +353,17 @@ describe('NewAPI Runtime - 100% Branch Coverage', () => {
       expect(result[0].pricing).toBeUndefined();
     });
 
+    it('fails a complete snapshot when its supplemental price catalog fails', async () => {
+      const client = createModelsClient();
+      client.models.list.mockResolvedValue({ data: [] });
+      mockFetch.mockResolvedValue({ ok: false, status: 503 });
+      mockProcessMultiProviderModelList.mockReturnValue([]);
+
+      await expect(
+        params.models({ client: client as any, listOptions: { requireComplete: true } }),
+      ).rejects.toThrow('Incomplete NewAPI model catalog');
+    });
+
     it('should handle pricing fetch failure gracefully', async () => {
       const mockClient = createModelsClient();
 
@@ -523,6 +534,16 @@ describe('NewAPI Runtime - 100% Branch Coverage', () => {
 
       expect(mockProcessMultiProviderModelList).toHaveBeenCalledWith([], 'newapi');
       expect(result).toEqual([]);
+    });
+
+    it('rejects a full snapshot when the response omits the model array', async () => {
+      const client = createModelsClient();
+      client.models.list.mockResolvedValue({});
+      mockFetch.mockResolvedValue({ ok: false });
+
+      await expect(
+        params.models({ client: client as any, listOptions: { requireComplete: true } }),
+      ).rejects.toThrow('Invalid NewAPI model catalog');
     });
 
     it('should strip version paths from baseURL correctly', async () => {

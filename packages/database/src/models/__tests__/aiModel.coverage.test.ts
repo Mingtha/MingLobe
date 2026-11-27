@@ -89,6 +89,47 @@ describe('AiModelModel coverage edges', () => {
     expect((await findRow(id))?.settings).toEqual({ extendParams: [], gatewayExtendParams: [] });
   });
 
+  it('preserves a Magpie model’s admin controls while refreshing gateway metadata', async () => {
+    const id = 'magpie-model-settings';
+    await serverDB.insert(aiModels).values({
+      id,
+      providerId: 'magpie',
+      settings: { extendParams: [], searchImpl: 'tool' },
+      source: 'remote',
+      userId,
+    });
+
+    await model.syncRemoteModels('magpie', async () => [
+      {
+        id,
+        settings: {
+          disabledParams: ['temperature'],
+          extendParams: ['reasoningEffort'],
+          gatewayExtendParams: ['reasoningEffort'],
+          reasoningLevels: ['low', 'medium', 'high'],
+        },
+        type: 'chat',
+      },
+    ]);
+
+    expect((await model.findByIdAndProvider(id, 'magpie'))?.settings).toMatchObject({
+      disabledParams: ['temperature'],
+      extendParams: [],
+      gatewayExtendParams: ['reasoningEffort'],
+      reasoningLevels: ['low', 'medium', 'high'],
+      searchImpl: 'tool',
+    });
+
+    await model.syncRemoteModels('magpie', async () => [
+      { id, settings: { gatewayExtendParams: [] }, type: 'chat' },
+    ]);
+    expect((await model.findByIdAndProvider(id, 'magpie'))?.settings).toEqual({
+      extendParams: [],
+      gatewayExtendParams: [],
+      searchImpl: 'tool',
+    });
+  });
+
   it('reconciles a full remote snapshot without touching custom models or other providers', async () => {
     await serverDB.insert(aiProviders).values({ id: providerId, source: 'custom', userId });
     const remote = { providerId, source: 'remote', userId } as const;
