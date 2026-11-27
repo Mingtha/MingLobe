@@ -344,6 +344,10 @@ export class LobeReplicateAI implements LobeRuntimeAI {
           for await (const models of this.client.paginate(() => this.client.models.search(query), {
             signal: options?.signal,
           })) {
+            if (!Array.isArray(models)) {
+              if (options?.requireComplete) throw new Error('Invalid Replicate model catalog');
+              break;
+            }
             for (const model of models) {
               const modelId = `${model.owner}/${model.name}`;
               // Deduplicate by model ID
@@ -357,8 +361,9 @@ export class LobeReplicateAI implements LobeRuntimeAI {
                 });
               }
             }
-            // Discovery can be capped; a snapshot used for pruning cannot.
-            if (!options?.requireComplete) break;
+            // Broad keyword searches return thousands of public models; keep one page per query
+            // so a full sync completes within the catalog timeout while still failing on query errors.
+            break;
           }
         } catch (error) {
           if (options?.requireComplete) throw error;

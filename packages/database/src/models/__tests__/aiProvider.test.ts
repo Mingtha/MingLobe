@@ -767,4 +767,29 @@ describe('AiProviderModel', () => {
       expect(config['custom-secondary'].settings).toEqual({ userOnly: true });
     });
   });
+
+  describe('getAiProviderById personal scope isolation', () => {
+    it('does not insert an orphan row or return {} when a non-admin reads an uninitialized builtin provider', async () => {
+      const memberModel = new AiProviderModel(serverDB, 'user2');
+
+      const result = await memberModel.getAiProviderById(ModelProvider.OpenAI);
+
+      expect(result).toBeUndefined();
+      const rows = await serverDB.query.aiProviders.findMany({
+        where: eq(aiProviders.id, ModelProvider.OpenAI),
+      });
+      expect(rows).toHaveLength(0);
+    });
+
+    it('initializes and returns the builtin provider row when the admin reads it', async () => {
+      const result = await aiProviderModel.getAiProviderById(ModelProvider.OpenAI);
+
+      expect(result).toMatchObject({ id: ModelProvider.OpenAI, source: 'builtin' });
+      const rows = await serverDB.query.aiProviders.findMany({
+        where: eq(aiProviders.id, ModelProvider.OpenAI),
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].userId).toBe(userId);
+    });
+  });
 });

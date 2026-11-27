@@ -1,5 +1,6 @@
 import { TRPCError } from '@trpc/server';
-import { asc, eq, inArray } from 'drizzle-orm';
+import debug from 'debug';
+import { and, asc, eq, inArray, notExists, sql } from 'drizzle-orm';
 
 import { auth } from '@/auth';
 import { serverDBEnv } from '@/config/db';
@@ -10,6 +11,7 @@ import type { LobeChatDatabase } from '@/database/type';
 import { revokeOIDCArtifactsByUserId } from '@/libs/oidc-provider/access-control';
 import { FileService } from '@/server/services/file';
 
+const log = debug('lobe-server:member-admin');
 const DISABLED_REASON = 'Disabled by admin';
 
 /** Every account on the site, oldest first. */
@@ -75,24 +77,23 @@ export const setMemberDisabled = async (
   return disabled ? disable(db, targetId) : enable(targetId);
 };
 
-/** Storage objects whose last referencing file row is gone: drop their global rows, return URLs. */
+/** Storage objects whose last referencing file row is gone: drop their global rows atomically, return URLs. */
 const releaseUnreferencedGlobalFiles = async (db: LobeChatDatabase, hashes: string[]) => {
   if (!serverDBEnv.REMOVE_GLOBAL_FILE || hashes.length === 0) return [];
 
-  const stillUsed = new Set(
-    (
-      await db
-        .selectDistinct({ hash: files.fileHash })
-        .from(files)
-        .where(inArray(files.fileHash, hashes))
-    ).map((row) => row.hash),
-  );
-  const orphaned = hashes.filter((hash) => !stillUsed.has(hash));
-  if (orphaned.length === 0) return [];
-
   const removed = await db
     .delete(globalFiles)
-    .where(inArray(globalFiles.hashId, orphaned))
+    .where(
+      and(
+        inArray(globalFiles.hashId, hashes),
+        notExists(
+          db
+            .select({ one: sql`1` })
+            .from(files)
+            .where(eq(files.fileHash, globalFiles.hashId)),
+        ),
+      ),
+    )
     .returning({ url: globalFiles.url });
 
   return removed.map((row) => row.url);
@@ -100,8 +101,9 @@ const releaseUnreferencedGlobalFiles = async (db: LobeChatDatabase, hashes: stri
 
 /**
  * Delete an account with its data, then the storage objects no one else
- * references. The account delete is one transaction and runs first, so a
- * failure leaves files and access exactly as they were.
+ * references. The account is disabled first so concurrent uploads or sessions
+ * cannot land mid-delete; if `UserModel.deleteUser` fails, files stay intact
+ * and an unbanned account is re-enabled (revoked sessions require signing in again).
  */
 export const deleteMember = async (db: LobeChatDatabase, adminId: string, targetId: string) => {
   const target = await findManageable(db, adminId, targetId);
@@ -144,6 +146,8 @@ export const deleteMember = async (db: LobeChatDatabase, adminId: string, target
     // shortcut: a storage failure leaves orphaned objects behind; the account is already gone
     await new FileService(db, adminId)
       .deleteFiles(urls)
-      .catch((error) => console.error('[memberAdmin] failed to delete member files', error));
+      .catch((error) =>
+        log('failed to delete %d member files for %s: %O', urls.length, targetId, error),
+      );
   }
 };

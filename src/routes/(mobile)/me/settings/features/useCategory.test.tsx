@@ -21,9 +21,14 @@ vi.hoisted(() => {
 });
 
 const navigate = vi.fn();
+const mockUseIsAdmin = vi.fn<() => boolean | undefined>(() => false);
 
 vi.mock('react-router', () => ({
   useNavigate: () => navigate,
+}));
+
+vi.mock('@/features/AdminConfig', () => ({
+  useIsAdmin: () => mockUseIsAdmin(),
 }));
 
 const createWrapper = (showProvider: boolean) => {
@@ -52,6 +57,8 @@ const initialUserStoreState = useUserStore.getState();
 afterEach(() => {
   cleanup();
   navigate.mockReset();
+  mockUseIsAdmin.mockReset();
+  mockUseIsAdmin.mockReturnValue(false);
   useUserStore.setState(initialUserStoreState, true);
 });
 
@@ -100,5 +107,27 @@ describe('mobile settings useCategory', () => {
     const systemGroup = result.current.find((group) => group.key === SettingsGroupKey.System);
 
     expect(systemGroup?.items.map((item) => item.key)).toContain(SettingsTabs.OAuthApps);
+  });
+
+  it('shows Members in the System group only for admins and routes to /settings/members', () => {
+    mockUseIsAdmin.mockReturnValue(false);
+    const { result: memberResult } = renderHook(() => useCategory(), {
+      wrapper: createWrapper(true),
+    });
+    const memberSystem = memberResult.current.find(
+      (group) => group.key === SettingsGroupKey.System,
+    );
+    expect(memberSystem?.items.map((item) => item.key)).not.toContain(SettingsTabs.Members);
+
+    mockUseIsAdmin.mockReturnValue(true);
+    const { result: adminResult } = renderHook(() => useCategory(), {
+      wrapper: createWrapper(true),
+    });
+    const adminSystem = adminResult.current.find((group) => group.key === SettingsGroupKey.System);
+    const membersItem = adminSystem?.items.find((item) => item.key === SettingsTabs.Members);
+
+    expect(membersItem).toBeDefined();
+    membersItem?.onClick?.();
+    expect(navigate).toHaveBeenCalledWith('/settings/members');
   });
 });

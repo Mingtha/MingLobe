@@ -144,3 +144,18 @@ it('rejects a Google catalog if the next page cannot be fetched', async () => {
     new LobeGoogleAI({ apiKey: 'test-key' }).models({ requireComplete: true }),
   ).rejects.toThrow('503');
 });
+
+it('aborts Google catalog pagination when the page limit is exceeded', async () => {
+  let page = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      page += 1;
+      return Response.json({ models: [], nextPageToken: `token-${page}` });
+    }),
+  );
+  await expect(
+    new LobeGoogleAI({ apiKey: 'test-key' }).models({ requireComplete: true }),
+  ).rejects.toThrow('Google model catalog exceeded page limit');
+  expect(page).toBe(100);
+});

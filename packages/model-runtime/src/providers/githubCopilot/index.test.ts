@@ -267,6 +267,22 @@ describe('LobeGithubCopilotAI', () => {
       );
     });
 
+    it('forwards the abort signal when listing models', async () => {
+      mockFetch.mockResolvedValueOnce({ json: async () => ({ data: [] }), ok: true, status: 200 });
+      const controller = new AbortController();
+      const runtime = new LobeGithubCopilotAI({
+        bearerToken: 'copilot-test-token',
+        bearerTokenExpiresAt: Date.now() + 60 * 60 * 1000,
+      });
+
+      await runtime.models({ signal: controller.signal });
+
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringContaining('/models'),
+        expect.objectContaining({ signal: controller.signal }),
+      );
+    });
+
     it('should throw regular Error when models request fails', async () => {
       mockFetch.mockResolvedValueOnce({
         json: () => Promise.resolve({ error: { message: 'Copilot access denied' } }),

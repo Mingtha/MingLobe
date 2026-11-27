@@ -85,6 +85,27 @@ describe('full Anthropic catalog snapshots', () => {
       fetch.mockRestore();
     }
   });
+
+  it('aborts pagination when the catalog exceeds the page limit', async () => {
+    let page = 0;
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      page += 1;
+      return Response.json({
+        data: [{ id: `m-${page}` }],
+        has_more: true,
+        last_id: `m-${page}`,
+      });
+    });
+    try {
+      const runtime = createRuntime();
+      await expect(runtime.models({ requireComplete: true })).rejects.toThrow(
+        'Anthropic model catalog exceeded page limit',
+      );
+      expect(page).toBe(100);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
 });
 
 describe('createDefaultAnthropicClient', () => {

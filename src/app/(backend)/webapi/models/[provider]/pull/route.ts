@@ -2,6 +2,7 @@ import { type ChatCompletionErrorPayload, type PullModelParams } from '@lobechat
 import { ChatErrorType } from '@lobechat/types';
 
 import { checkAuth } from '@/app/(backend)/middleware/auth';
+import { isProviderConfigAdmin } from '@/database/utils/providerConfigOwner';
 import { initModelRuntimeForRequest } from '@/server/modules/AgentRuntime/llmRelay/oneShot';
 import { runRouteWithLlmRelayRequest } from '@/server/modules/AgentRuntime/llmRelay/requestScope';
 import { createErrorResponse } from '@/utils/errorResponse';
@@ -16,6 +17,13 @@ export const POST = checkAuth(async (req, { params, userId, serverDB }) => {
   const provider = (await params)!.provider!;
 
   try {
+    if (!(await isProviderConfigAdmin(serverDB, userId))) {
+      return createErrorResponse(ChatErrorType.Forbidden, {
+        message: 'Only the admin can pull models',
+        provider,
+      });
+    }
+
     const workspaceId = await resolveValidWorkspaceIdFromRequest({ req, serverDB, userId });
 
     // A provider only the user's device reaches (Ollama) downloads through the

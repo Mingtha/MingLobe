@@ -3,48 +3,31 @@
 import { ActionIcon, Button, Flexbox, Input, Text, toast } from '@lobehub/ui';
 import { Form } from '@lobehub/ui/form';
 import { Trash2 } from 'lucide-react';
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ArticleSkeleton } from '@/components/Skeleton';
 import { AdminOnly } from '@/features/AdminConfig';
 import SettingHeader from '@/features/Settings/features/SettingHeader';
-import { useClientDataSWR } from '@/libs/swr';
-import { adminConfigService } from '@/services/adminConfig';
 
 import MemberList from './MemberList';
-
-const ALLOWLIST_KEY = ['adminConfig', 'signupAllowlist'];
+import { useSignupAllowlist } from './useSignupAllowlist';
 
 /** Admin-managed list of emails and domains that may sign up. */
 const SignupAllowlist = () => {
-  const { t } = useTranslation('setting');
-  const [draft, setDraft] = useState('');
-  const [saving, setSaving] = useState(false);
+  const { t } = useTranslation(['setting', 'common']);
   const {
-    data: entries,
+    add,
+    draft,
+    entries,
+    error,
     isLoading,
-    mutate,
-  } = useClientDataSWR(ALLOWLIST_KEY, () => adminConfigService.getSignupAllowlist());
-
-  const save = async (next: string[]) => {
-    setSaving(true);
-    try {
-      await mutate(adminConfigService.updateSignupAllowlist(next), { revalidate: false });
-      return true;
-    } catch {
-      toast.error(t('members.allowlist.saveFailed'));
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const add = async () => {
-    const value = draft.trim();
-    if (!value) return;
-    if (await save([...(entries ?? []), value])) setDraft('');
-  };
+    isReady,
+    isValidating,
+    remove,
+    retry,
+    saving,
+    setDraft,
+  } = useSignupAllowlist(() => toast.error(t('members.allowlist.saveFailed')));
 
   return (
     <Form.Group
@@ -56,33 +39,58 @@ const SignupAllowlist = () => {
       <Flexbox gap={12} paddingBlock={8}>
         <Flexbox horizontal gap={8}>
           <Input
+            disabled={!isReady || saving}
             placeholder={t('members.allowlist.placeholder')}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onPressEnter={add}
           />
-          <Button disabled={!draft.trim()} loading={saving} type="primary" onClick={add}>
+          <Button
+            disabled={!isReady || !draft.trim() || saving}
+            loading={saving}
+            type="primary"
+            onClick={add}
+          >
             {t('members.allowlist.add')}
           </Button>
         </Flexbox>
-        {isLoading ? (
+        {isLoading && entries === undefined ? (
           <ArticleSkeleton rows={2} />
-        ) : entries?.length ? (
-          entries.map((entry) => (
-            <Flexbox horizontal align="center" justify="space-between" key={entry}>
-              <Text>{entry}</Text>
-              <ActionIcon
-                aria-label={t('members.allowlist.remove')}
-                disabled={saving}
-                icon={Trash2}
-                size="small"
-                title={t('members.allowlist.remove')}
-                onClick={() => save(entries.filter((item) => item !== entry))}
-              />
-            </Flexbox>
-          ))
+        ) : entries === undefined ? (
+          <Flexbox horizontal align="center" gap={8}>
+            <Text type="secondary">{t('members.allowlist.loadFailed')}</Text>
+            <Button loading={isValidating} size="small" onClick={retry}>
+              {t('retry', { ns: 'common' })}
+            </Button>
+          </Flexbox>
         ) : (
-          <Text type="secondary">{t('members.allowlist.empty')}</Text>
+          <>
+            {error && (
+              <Flexbox horizontal align="center" gap={8}>
+                <Text type="secondary">{t('members.allowlist.loadFailed')}</Text>
+                <Button loading={isValidating} size="small" onClick={retry}>
+                  {t('retry', { ns: 'common' })}
+                </Button>
+              </Flexbox>
+            )}
+            {entries.length ? (
+              entries.map((entry) => (
+                <Flexbox horizontal align="center" justify="space-between" key={entry}>
+                  <Text>{entry}</Text>
+                  <ActionIcon
+                    aria-label={t('members.allowlist.remove')}
+                    disabled={!isReady || saving}
+                    icon={Trash2}
+                    size="small"
+                    title={t('members.allowlist.remove')}
+                    onClick={() => remove(entry)}
+                  />
+                </Flexbox>
+              ))
+            ) : (
+              <Text type="secondary">{t('members.allowlist.empty')}</Text>
+            )}
+          </>
         )}
       </Flexbox>
     </Form.Group>
@@ -99,7 +107,7 @@ const Page = ({ showSettingHeader = true }: PageProps) => {
   return (
     <>
       {showSettingHeader && <SettingHeader title={t('tab.members')} />}
-      <AdminOnly>
+      <AdminOnly description={t('members.contactAdmin.desc')}>
         <Flexbox gap={24}>
           <MemberList />
           <SignupAllowlist />

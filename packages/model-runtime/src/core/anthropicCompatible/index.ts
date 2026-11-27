@@ -274,7 +274,11 @@ export const createDefaultAnthropicModels = async ({
   const url = new URL(`${baseURL}/v1/models`);
   const modelList: { created_at: string; display_name: string; id: string }[] = [];
   const seenCursors = new Set<string>();
-  while (true) {
+  const MAX_CATALOG_PAGES = 100;
+  for (let pageCount = 0; ; pageCount++) {
+    if (pageCount >= MAX_CATALOG_PAGES) {
+      throw new Error('Anthropic model catalog exceeded page limit');
+    }
     const response = await fetch(url.toString(), {
       headers: {
         'anthropic-version': '2023-06-01',

@@ -17,12 +17,14 @@ import {
   Sparkles,
   TagIcon,
   UserCircle,
+  UsersIcon,
   Wrench,
 } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { type CellProps } from '@/components/Cell';
+import { useIsAdmin } from '@/features/AdminConfig';
 import { useWorkspaceAwareNavigate } from '@/features/Workspace/useWorkspaceAwareNavigate';
 import { SettingsTabs } from '@/store/global/initialState';
 import {
@@ -59,6 +61,7 @@ export const useCategory = (): CategoryGroup[] => {
   // Advanced only holds gateway mode on mobile; without it the page is empty.
   const enableGatewayMode = useServerConfigStore(serverConfigSelectors.enableGatewayMode);
   const enableOAuthApps = useUserStore(labPreferSelectors.enableOAuthApps);
+  const isAdmin = useIsAdmin();
 
   return useMemo(() => {
     const navigateTo = (key: SettingsTabs) =>
@@ -121,6 +124,8 @@ export const useCategory = (): CategoryGroup[] => {
     ];
 
     const system: CategoryItem[] = [
+      isAdmin &&
+        makeItem({ icon: UsersIcon, key: SettingsTabs.Members, label: t('setting:tab.members') }),
       makeItem({ icon: Database, key: SettingsTabs.Storage, label: t('setting:tab.storage') }),
       enableGatewayMode &&
         makeItem({
@@ -158,6 +163,7 @@ export const useCategory = (): CategoryGroup[] => {
     showProvider,
     enableOAuthApps,
     enableGatewayMode,
+    isAdmin,
     navigate,
   ]);
 };

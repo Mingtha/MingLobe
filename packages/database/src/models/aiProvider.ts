@@ -15,7 +15,7 @@ import { merge } from '@/utils/merge';
 import type { AiProviderSelectItem } from '../schemas';
 import { aiModels, aiProviders } from '../schemas';
 import type { LobeChatDatabase } from '../type';
-import { providerConfigOwnerWhere } from '../utils/providerConfigOwner';
+import { isProviderConfigAdmin, providerConfigOwnerWhere } from '../utils/providerConfigOwner';
 import { lockRemoteModelCatalog } from '../utils/remoteModelCatalog';
 import { buildWorkspacePayload, buildWorkspaceWhere } from '../utils/workspace';
 
@@ -249,14 +249,20 @@ export class AiProviderModel {
     if (!result) {
       // if the provider is builtin but not init, we will insert it to the db
       if (this.isBuiltInProvider(id)) {
+        // In personal scope, only the site admin owns provider rows; never insert an orphan row for a non-admin.
+        if (!this.workspaceId && !(await isProviderConfigAdmin(this.db, this.userId))) {
+          return;
+        }
+
         await this.db
           .insert(aiProviders)
           .values(this.values({ id, source: 'builtin' }))
           .onConflictDoNothing();
 
-        const resultAgain = await query;
+        const [resultAgain] = await query;
+        if (!resultAgain) return;
 
-        return { ...resultAgain[0] } as unknown as AiProviderDetailItem;
+        return { ...resultAgain } as unknown as AiProviderDetailItem;
       }
 
       return;

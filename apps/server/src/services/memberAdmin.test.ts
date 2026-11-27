@@ -127,7 +127,6 @@ describe('memberAdmin', () => {
       },
     ]);
     mockDeleteFiles.mockRejectedValueOnce(new Error('s3 down'));
-    vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await deleteMember(db, ids.admin, ids.friend);
 

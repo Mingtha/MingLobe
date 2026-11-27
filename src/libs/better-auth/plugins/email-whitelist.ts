@@ -22,7 +22,12 @@ export const emailWhitelist = (): BetterAuthPlugin => ({
           user: {
             create: {
               before: async (user) => {
-                if (!user.email) return { data: user };
+                if (!user.email) {
+                  throw new APIError('FORBIDDEN', {
+                    code: 'EMAIL_NOT_ALLOWED',
+                    message: 'EMAIL_NOT_ALLOWED',
+                  });
+                }
 
                 if (isAdminEmail(user.email)) return { data: { ...user, role: 'admin' } };
 

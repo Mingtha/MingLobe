@@ -210,7 +210,7 @@ describe('goal model overrides on a fixed-model Agent', () => {
     ).resolves.toBeTruthy();
   });
 
-  it('refuses a device-only provider for planning, but not for Tasks', async () => {
+  it('allows local providers for both planning and Tasks when all providers execute on the server', async () => {
     vi.spyOn(featureFlags, 'getServerFeatureFlagsStateFromRuntimeConfig').mockResolvedValue({
       enableLlmRelay: true,
     } as Awaited<ReturnType<typeof featureFlags.getServerFeatureFlagsStateFromRuntimeConfig>>);
@@ -233,8 +233,9 @@ describe('goal model overrides on a fixed-model Agent', () => {
     const local = { model: 'llama3.1', provider: 'ollama' };
     const member = new GoalAssignmentService(db, memberId, workspaceId);
 
-    // Planning advances in the background, with no device to reach it.
-    await expect(member.setModel(goalId, local)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    // Fork: all providers execute on the server (`isProviderFetchOnClient` is always false),
+    // so server-configured Ollama is reachable for background planning as well as Tasks.
+    await expect(member.setModel(goalId, local)).resolves.toBeTruthy();
     await expect(member.setTaskModel(goalId, local)).resolves.toBeTruthy();
   });
 

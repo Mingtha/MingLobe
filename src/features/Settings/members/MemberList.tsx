@@ -18,11 +18,13 @@ const formatDate = (date: Date | string) => dayjs(date).format('YYYY-MM-DD');
 
 /** Every account on the site; the admin can disable, re-enable or delete the others. */
 const MemberList = () => {
-  const { t } = useTranslation('setting');
+  const { t } = useTranslation(['setting', 'common']);
   const [pendingId, setPendingId] = useState<string>();
   const {
     data: members,
+    error,
     isLoading,
+    isValidating,
     mutate,
   } = useClientDataSWR(MEMBERS_KEY, () => adminConfigService.listMembers());
 
@@ -46,8 +48,15 @@ const MemberList = () => {
       variant="filled"
     >
       <Flexbox gap={16} paddingBlock={8}>
-        {isLoading ? (
+        {isLoading && !members ? (
           <ArticleSkeleton rows={2} />
+        ) : !members && error ? (
+          <Flexbox horizontal align="center" gap={8}>
+            <Text type="secondary">{t('members.list.loadFailed')}</Text>
+            <Button loading={isValidating} size="small" onClick={() => mutate()}>
+              {t('retry', { ns: 'common' })}
+            </Button>
+          </Flexbox>
         ) : (
           members?.map((member) => {
             const name = member.fullName || member.username || member.email || member.id;

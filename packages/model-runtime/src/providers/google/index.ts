@@ -612,8 +612,14 @@ export class LobeGoogleAI implements LobeRuntimeAI {
     try {
       const modelList: GoogleModelCard[] = [];
       const seenPageTokens = new Set<string>();
+      const MAX_CATALOG_PAGES = 100;
       let pageToken: string | undefined;
+      let pageCount = 0;
       do {
+        if (pageCount >= MAX_CATALOG_PAGES) {
+          throw new Error('Google model catalog exceeded page limit');
+        }
+        pageCount += 1;
         const url = new URL(`${this.baseURL}/v1beta/models`);
         if (pageToken) url.searchParams.set('pageToken', pageToken);
         const response = await fetch(url.toString(), {

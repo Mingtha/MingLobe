@@ -34,6 +34,15 @@ describe('emailWhitelist', () => {
     });
   });
 
+  it('rejects registrations without an email address under the default-deny allowlist', async () => {
+    await expect(beforeCreate({})).rejects.toMatchObject({
+      body: { code: 'EMAIL_NOT_ALLOWED' },
+    });
+    await expect(beforeCreate({ email: '' })).rejects.toMatchObject({
+      body: { code: 'EMAIL_NOT_ALLOWED' },
+    });
+  });
+
   it('admits listed emails and domains as plain users', async () => {
     vi.mocked(getSignupAllowlist).mockResolvedValue(['friend@example.com', 'team.org']);
 

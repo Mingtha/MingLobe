@@ -456,6 +456,7 @@ export class LobeGithubCopilotAI implements LobeRuntimeAI {
             'Editor-Version': 'LobeChat/1.0',
           },
           method: 'GET',
+          ...(options?.signal && { signal: options.signal }),
         });
 
         if (!response.ok) {
