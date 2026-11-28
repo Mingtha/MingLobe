@@ -64,7 +64,7 @@ MingLobe 是基于开源 [LobeHub](https://github.com/lobehub/lobehub) 维护的
 - **核心不变量**：
   - **网关显式值优先（含 `false`）**，`model-bank` 仅补确定的缺项；绝不用供应商官方参考价冒充网关报价，不猜测未知变体、费率或参数。
   - **规范 ID 仅用于匹配模型卡，不改写实际请求 ID**（如 `fastai/deepseek-v4.1-flash-1017` 匹配 `deepseek-flash`）。
-  - **Magpie 专用渠道**请求 `/v1/models?kind=all`（不给其他供应商附加该参数）：原生生图与聊天重名时保留原 ID 的生图条目（不额外派生 `:image`）；未声明 `image-edit` 时不显示参考图；纯编辑 / 视频不作为当前专用导入的生图条目。Google 渠道检测到 ` via magpie` 时补拉同源 `/v1/models`。
+  - **Magpie 专用渠道**请求 `/v1/models?kind=all`（不给其他供应商附加该参数）：支持导入对话、生图与嵌入（`kind: 'embedding'`）三类模型；原生生图 / 嵌入与聊天重名时保留原 ID（不额外派生 `:image`）；未声明 `image-edit` 时不显示参考图；纯编辑 / 视频不作为当前专用导入条目。Google 渠道检测到 ` via magpie` 时补拉同源 `/v1/models`。
   - **统一扩展参数过滤**：前端读时（`aiInfra`）、服务端上下文推导（`serverCallLlmContextHints`、`Mecha/ModelParams`、`toolDiscovery/modelFacts`）共用 `resolveGatewayExtendParams`，基于 `settings.gatewayExtendParams` 过滤生效控件；Magpie 刷新同步更新 `disabledParams`、`gatewayExtendParams`、`reasoningLevels`，同时保留管理员编辑的其他 `settings`。
   - 核对最大输出值时需同时关注导入值、`config.remoteMaxOutput` 与读时合并结果；网关声明的推理档位（如 `ultra`）可落库保留，但实际展示仍取决于前端控件支持范围。
 - **关键入口**：
@@ -146,15 +146,14 @@ docker image inspect "$(docker inspect lobehub --format '{{.Image}}')" \
 获得上线授权后按以下步骤执行：
 
 1. 核对目标 GitHub Actions 运行的 `headSha`、短 SHA 标签与镜像 revision。
-2. **保留回退镜像标签**：为当前运行中的 `lobehub` 容器对应镜像 ID 打上固定本地回退标签（不清理旧镜像）。
-3. **拉取已校验的不可变镜像摘要 / 短 SHA**，将其打标为 `~/lobehub-deploy` 中 `lobe` 使用的本地标签（避免盲目拉取可变的 `latest`）。
-4. **仅更新 `lobe` 单服务**（不重启 PostgreSQL、Redis、RustFS、SearXNG、Gateway）：
+2. **拉取已校验的不可变镜像摘要 / 短 SHA**，将其打标为 `~/lobehub-deploy` 中 `lobe` 使用的本地标签（避免盲目拉取可变的 `latest`；无需在本地额外保留旧镜像备份标签，如需回退应用镜像直接从 GHCR 拉取历史短 SHA）。
+3. **仅更新 `lobe` 单服务**（不重启 PostgreSQL、Redis、RustFS、SearXNG、Gateway）：
    ```bash
    docker compose --project-directory "$HOME/lobehub-deploy" up -d --no-deps --pull never lobe
    ```
-5. **上线后核验**：确认容器实际 `org.opencontainers.image.revision`、重启次数为 0、数据库迁移成功日志与首页 / 登录页可达，再按授权验收核心功能（注意生图收费接口避免重复触发）。
-6. **数据库迁移不可逆风险**：跨上游版本升级常伴随 Drizzle 不可逆表结构 / 字段删除迁移（如 `v2.3.4` → `v2.3.6` 含 `0220`–`0228`），回退旧镜像**只能回退应用代码，不能逆转数据库迁移**；跨迁移升级前必须先确认迁移内容与备份 / 回退预案。
-7. **出站 SSRF 配置**：若宿主机使用 fake-IP 代理（如 `198.18.0.0/16`），仅按实际需要配置 `SSRF_ALLOW_IP_ADDRESS_LIST`，不要借机放行内网段；上游调整图片 / 参考图 SSRF 校验后需单独验证参考图加载。
+4. **上线后核验**：确认容器实际 `org.opencontainers.image.revision`、重启次数为 0、数据库迁移成功日志与首页 / 登录页可达，再按授权验收核心功能（注意生图收费接口避免重复触发）。
+5. **数据库迁移不可逆风险**：跨上游版本升级常伴随 Drizzle 不可逆表结构 / 字段删除迁移（如 `v2.3.4` → `v2.3.6` 含 `0220`–`0228`），回退旧镜像**只能回退应用代码，不能逆转数据库迁移**；跨迁移升级前必须先确认迁移内容与备份 / 回退预案。
+6. **出站 SSRF 配置**：若宿主机使用 fake-IP 代理（如 `198.18.0.0/16`），仅按实际需要配置 `SSRF_ALLOW_IP_ADDRESS_LIST`，不要借机放行内网段；上游调整图片 / 参考图 SSRF 校验后需单独验证参考图加载。
 
 ---
 

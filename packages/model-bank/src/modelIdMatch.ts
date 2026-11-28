@@ -13,7 +13,9 @@ const MAGPIE_CATALOG_ALIASES: Readonly<Record<string, string>> = {
   'deepseek-v4-1-flash-1017': 'deepseek-flash',
   'claude-opus-4-6-thinking': 'claude-opus-4-6',
   'gemini-3-pro-image': 'gemini-3-pro-image-preview:image',
+  'gemini-embedding-2-preview': 'gemini-embedding-2',
   'gpt-oss-120b-medium': 'gpt-oss-120b',
+  'nano-banana-pro-preview': 'gemini-3-pro-image-preview:image',
 };
 
 export const getMagpieCatalogAlias = (modelId: string): string | undefined => {

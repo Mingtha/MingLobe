@@ -594,18 +594,34 @@ describe('the model list magpie serves', () => {
     expect(card.settings?.extendParams).toEqual(['disableContextCaching']);
   });
 
-  it('ignores unsupported catalog kinds without dropping valid chat models', async () => {
+  it('imports embedding rows as embedding models and ignores unsupported kinds', async () => {
     const cards = await load([
-      model({ id: 'custom/embedding', kind: 'embedding' }),
+      model({ id: 'google/models/gemini-embedding-2', kind: 'embedding' }),
+      model({ id: 'google/models/gemini-embedding-2-preview', kind: 'embedding' }),
+      model({ id: 'custom/video-gen', kind: 'video' }),
       model({ id: 'ai-studio/gemini-4-hydrogen' }),
       model({ id: 'custom/edit-only', kind: 'image', supported_endpoint_types: ['image-edit'] }),
     ]);
-    expect(cards).toHaveLength(1);
-    expect(cards[0]).toMatchObject({
-      audio: true,
-      id: 'ai-studio/gemini-4-hydrogen',
-      type: 'chat',
-    });
+    expect(cards).toHaveLength(3);
+    expect(cards).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          audio: true,
+          id: 'ai-studio/gemini-4-hydrogen',
+          type: 'chat',
+        }),
+        expect.objectContaining({
+          contextWindowTokens: 8192,
+          id: 'google/models/gemini-embedding-2',
+          type: 'embedding',
+        }),
+        expect.objectContaining({
+          contextWindowTokens: 8192,
+          id: 'google/models/gemini-embedding-2-preview',
+          type: 'embedding',
+        }),
+      ]),
+    );
   });
 
   it('asks the gateway for its list once', async () => {

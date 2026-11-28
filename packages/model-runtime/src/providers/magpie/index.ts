@@ -214,12 +214,15 @@ const fetchMagpieModels = async (
     !existing || (!existing.isOfficial && !!next.isOfficial);
   const chatIndex = new Map<string, BankModel>();
   const imageBankCards = new Map<string, BankModel>();
+  const embeddingBankCards = new Map<string, BankModel>();
   const byId = new Map<string, BankModel>();
   for (const model of bank) {
     const key = magpieModelKey(model.id);
     if (model.type === 'image') {
       if (model.parameters && preferCard(imageBankCards.get(key), model))
         imageBankCards.set(key, model);
+    } else if (model.type === 'embedding') {
+      if (preferCard(embeddingBankCards.get(key), model)) embeddingBankCards.set(key, model);
     } else if (model.type === 'chat') {
       if (preferCard(chatIndex.get(key), model)) chatIndex.set(key, model);
       if (preferCard(byId.get(model.id), model)) byId.set(model.id, model);
@@ -234,6 +237,15 @@ const fetchMagpieModels = async (
       (alias ? imageBankCards.get(magpieModelKey(alias)) : undefined)
     );
   };
+  const resolveEmbeddingCard = (id: string) => {
+    const alias = getMagpieCatalogAlias(id);
+    const key = magpieModelKey(id);
+    return (
+      embeddingBankCards.get(key) ??
+      embeddingBankCards.get(key.replace(/-preview$/, '')) ??
+      (alias ? embeddingBankCards.get(magpieModelKey(alias)) : undefined)
+    );
+  };
   const images = rows.filter(({ id, kind, supported_endpoint_types }) => {
     if (kind && kind !== 'image') return false;
     // The current image picker cannot require a reference image for edit-only models.
@@ -246,9 +258,21 @@ const fetchMagpieModels = async (
   });
   const imageIds = new Set(images.map(({ id }) => id));
 
-  // One persisted card per ID. The native image route wins if Magpie lists it twice.
+  const embeddings = rows.filter(
+    ({ id, kind, supported_endpoint_types }) =>
+      !imageIds.has(id) &&
+      (kind === 'embedding' ||
+        (!kind &&
+          !!supported_endpoint_types?.length &&
+          supported_endpoint_types.every((endpoint) => endpoint === 'embeddings'))),
+  );
+  const embeddingIds = new Set(embeddings.map(({ id }) => id));
+
+  // One persisted card per ID. Native image/embedding routes win if Magpie lists an ID twice.
   const chats = rows
-    .filter(({ id, kind }) => (!kind || kind === 'chat') && !imageIds.has(id))
+    .filter(
+      ({ id, kind }) => (!kind || kind === 'chat') && !imageIds.has(id) && !embeddingIds.has(id),
+    )
     .map((row) => {
       const known = findKnownModel(row.id, chatIndex, byId);
       const card = fromMagpie(row);
@@ -285,8 +309,23 @@ const fetchMagpieModels = async (
     };
   });
 
+  const embeddingCards = embeddings.map((row): ChatModelCard => {
+    const known = resolveEmbeddingCard(row.id);
+    const { contextWindowTokens, pricing } = fromMagpie(row);
+    const effectiveContext = contextWindowTokens ?? known?.contextWindowTokens;
+    return {
+      ...(effectiveContext ? { contextWindowTokens: effectiveContext } : {}),
+      ...(known?.description ? { description: known.description } : {}),
+      displayName: plainName(row) ?? row.id,
+      id: row.id,
+      ...(pricing ? { pricing } : {}),
+      ...(known?.releasedAt ? { releasedAt: known.releasedAt } : {}),
+      type: 'embedding',
+    };
+  });
+
   // Drop a bare alias only if the list already contains its prefixed equivalent.
-  const cards = [...chats, ...imageCards];
+  const cards = [...chats, ...imageCards, ...embeddingCards];
   const prefixedNames = new Set(
     cards
       .filter(({ id }) => id.includes('/'))
@@ -301,7 +340,9 @@ const fetchMagpieModels = async (
   });
 
   const routedChats = new Map(
-    unique.filter(({ type }) => type !== 'image').map((card) => [card.id, card]),
+    unique
+      .filter(({ type }) => type !== 'image' && type !== 'embedding')
+      .map((card) => [card.id, card]),
   );
   const chatCards = await processMultiProviderModelList(
     [...routedChats.values()],
@@ -319,7 +360,7 @@ const fetchMagpieModels = async (
           settings: routed?.settings,
         };
       }),
-    ...unique.filter(({ type }) => type === 'image'),
+    ...unique.filter(({ type }) => type === 'image' || type === 'embedding'),
   ];
 };
 
