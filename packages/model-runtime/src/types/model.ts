@@ -44,6 +44,8 @@ export interface ModelRequestOptions {
 }
 
 export interface ModelListOptions extends ModelRequestOptions {
+  /** Adapters call this only after fetching & validating a complete catalog snapshot suitable for pruning. */
+  markComplete?: () => void;
   /** A result used for pruning cannot silently omit failed pages or categories. */
   requireComplete?: boolean;
 }

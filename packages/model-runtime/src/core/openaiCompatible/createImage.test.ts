@@ -944,7 +944,8 @@ describe('createOpenAICompatibleImage', () => {
       expect(result.modelUsage).toBeDefined();
       expect(result.modelUsage?.inputImageTokens).toBe(50);
       expect(result.modelUsage?.inputTextTokens).toBe(50);
-      expect(result.modelUsage?.outputImageTokens).toBe(900);
+      expect(result.modelUsage?.totalOutputTokens).toBe(900);
+      expect(result.modelUsage?.outputImageTokens).toBeUndefined();
     });
 
     it('returns the Magpie image and token totals without an input breakdown', async () => {
@@ -967,6 +968,52 @@ describe('createOpenAICompatibleImage', () => {
       });
       expect(result.modelUsage?.inputImageTokens).toBeUndefined();
       expect(result.modelUsage?.inputTextTokens).toBeUndefined();
+    });
+
+    it('does not price Magpie image usage with another vendor reference price card', async () => {
+      const { loadModels } = await import('@lobechat/business-model-bank/model-config');
+      vi.mocked(loadModels).mockResolvedValueOnce([
+        {
+          id: 'gpt-image-1',
+          pricing: {
+            units: [
+              { name: 'textInput', rate: 5, strategy: 'fixed', unit: 'millionTokens' },
+              { name: 'imageInput', rate: 10, strategy: 'fixed', unit: 'millionTokens' },
+              { name: 'imageOutput', rate: 40, strategy: 'fixed', unit: 'millionTokens' },
+            ],
+          },
+          providerId: 'openai',
+          type: 'image',
+        } as any,
+      ]);
+
+      vi.mocked(mockClient.images.generate).mockResolvedValue({
+        data: [{ b64_json: 'magpieImage' }],
+        usage: {
+          input_tokens: 100,
+          input_tokens_details: { image_tokens: 80, text_tokens: 20 },
+          output_tokens: 900,
+          output_tokens_details: { image_tokens: 800, text_tokens: 100 },
+          total_tokens: 1000,
+        },
+      } as OpenAI.Images.ImagesResponse);
+
+      const result = await createOpenAICompatibleImage(
+        mockClient,
+        { model: 'gpt-image-1', params: { prompt: 'A ceramic cup' } },
+        'magpie',
+      );
+
+      expect(result.modelUsage).toMatchObject({
+        inputImageTokens: 80,
+        inputTextTokens: 20,
+        outputImageTokens: 800,
+        outputTextTokens: 100,
+        totalInputTokens: 100,
+        totalOutputTokens: 900,
+        totalTokens: 1000,
+      });
+      expect(result.modelUsage).not.toHaveProperty('cost');
     });
 
     it('should not include modelUsage when usage is missing in response', async () => {

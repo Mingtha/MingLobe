@@ -364,7 +364,13 @@ export const resolveModelParams = async (
       isCanUseAudio: (m, p) => findMediaCapabilities(m, p)?.audio ?? false,
       // Unknown metadata means "assume function calling": a missing card is a
       // timing or custom-model gap, not a capability statement.
-      isCanUseFC: (m, p) => findCard(m, p)?.abilities?.functionCall ?? true,
+      isCanUseFC: (m, p) => {
+        const userAbilities = m === model && p === provider ? userModelRow?.abilities : undefined;
+        if (isNonEmptyRecord(userAbilities) && typeof userAbilities.functionCall === 'boolean') {
+          return userAbilities.functionCall;
+        }
+        return findCard(m, p)?.abilities?.functionCall ?? true;
+      },
       isCanUseVideo: (m, p) => findMediaCapabilities(m, p)?.video ?? false,
       isCanUseVision: (m, p) => findMediaCapabilities(m, p)?.vision ?? false,
     },

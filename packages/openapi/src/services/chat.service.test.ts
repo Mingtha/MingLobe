@@ -5,15 +5,22 @@ import type { LobeChatDatabase } from '@/database/type';
 
 import { ChatService } from './chat.service';
 
-const { chatMock, initModelRuntimeWithUserPayloadMock } = vi.hoisted(() => ({
+const {
+  chatMock,
+  initModelRuntimeFromDBMock,
+  mockBuildWorkspaceWhere,
+  mockProviderConfigOwnerWhere,
+} = vi.hoisted(() => ({
   chatMock: vi.fn(),
-  initModelRuntimeWithUserPayloadMock: vi.fn(),
+  initModelRuntimeFromDBMock: vi.fn(),
+  mockBuildWorkspaceWhere: vi.fn(() => 'workspace-where'),
+  mockProviderConfigOwnerWhere: vi.fn(() => 'owner-where'),
 }));
 
 vi.mock('@/const/rbac', () => ({ ALL_SCOPE: 'all' }));
 vi.mock('@lobechat/database', () => ({
   buildWorkspacePayload: vi.fn(),
-  buildWorkspaceWhere: vi.fn(),
+  buildWorkspaceWhere: mockBuildWorkspaceWhere,
 }));
 vi.mock('@/database/models/rbac', () => ({
   RbacModel: class {
@@ -22,15 +29,21 @@ vi.mock('@/database/models/rbac', () => ({
 }));
 vi.mock('@/database/models/user', () => ({ UserModel: class {} }));
 vi.mock('@/database/schemas', () => ({
-  agents: {},
-  agentsToSessions: {},
-  aiModels: {},
+  agents: { id: 'agents.id', model: 'agents.model', provider: 'agents.provider' },
+  agentsToSessions: {
+    agentId: 'agentsToSessions.agentId',
+    sessionId: 'agentsToSessions.sessionId',
+  },
+  aiModels: { id: 'aiModels.id', providerId: 'aiModels.providerId' },
   aiProviders: {},
   files: {},
   knowledgeBases: {},
   messages: {},
   sessions: {},
   topics: {},
+}));
+vi.mock('@/database/utils/providerConfigOwner', () => ({
+  providerConfigOwnerWhere: mockProviderConfigOwnerWhere,
 }));
 vi.mock('@/utils/rbac', () => ({ getScopePermissions: () => [] }));
 // Values a caller could not have supplied by accident, so the assertions below
@@ -52,28 +65,19 @@ vi.mock('@/const/settings', () => ({
   DEFAULT_AGENT_CHAT_CONFIG: {},
   DEFAULT_SYSTEM_AGENT_CONFIG: {},
 }));
-vi.mock('@lobechat/model-runtime', () => ({ mergeModelRuntimeHooks: vi.fn() }));
 vi.mock('@lobechat/types', () => ({ RequestTrigger: { Api: 'api' } }));
-vi.mock('@/business/server/model-runtime', () => ({ getBusinessModelRuntimeHooks: vi.fn() }));
-vi.mock('@/server/modules/KeyVaultsEncrypt', () => ({
-  KeyVaultsGateKeeper: { initWithEnvKey: vi.fn() },
-}));
-vi.mock('@/server/services/llmGenerationTracing/hook', () => ({
-  createLLMGenerationTracingHook: vi.fn(),
-}));
 vi.mock('@/server/services/systemAgent/modelConfig', () => ({
   resolveSystemAgentModelConfig: vi.fn(),
 }));
 vi.mock('@/server/modules/ModelRuntime', () => ({
-  initModelRuntimeWithUserPayload: initModelRuntimeWithUserPayloadMock,
+  initModelRuntimeFromDB: initModelRuntimeFromDBMock,
 }));
 
 describe('ChatService payload construction', () => {
   const buildService = (workspaceId?: string) => {
     const service = new ChatService({} as LobeChatDatabase, 'user-1', workspaceId);
-    // Bypass permission + credential resolution; only the payload is under test.
+    // Bypass permission resolution; runtime initialization and payload are under test.
     (service as any).resolveOperationPermission = vi.fn().mockResolvedValue({ isPermitted: true });
-    (service as any).getApiKey = vi.fn().mockResolvedValue(JSON.stringify({ apiKey: 'k' }));
     (service as any).config = { defaultModel: 'm', defaultProvider: 'p' };
     return service;
   };
@@ -85,7 +89,7 @@ describe('ChatService payload construction', () => {
         headers: { 'content-type': 'application/json' },
       }),
     );
-    initModelRuntimeWithUserPayloadMock.mockResolvedValue({ chat: chatMock });
+    initModelRuntimeFromDBMock.mockResolvedValue({ chat: chatMock });
   });
 
   const messages = [{ content: 'hi', role: 'user' as const }];
@@ -113,29 +117,31 @@ describe('ChatService payload construction', () => {
     expect(chatMock.mock.calls[0][0]).toMatchObject({ temperature: 0.7 });
   });
 
-  it('passes workspace context to the runtime constructor', async () => {
-    await buildService('workspace-1').chat({ messages } as any);
+  it('initializes personal-scope runtime from the shared DB provider config', async () => {
+    const service = buildService();
+    await service.chat({ messages, provider: 'magpie' } as any);
 
-    expect(initModelRuntimeWithUserPayloadMock).toHaveBeenCalledWith(
-      'p',
-      { apiKey: 'k', userId: 'user-1' },
-      { workspaceId: 'workspace-1' },
+    expect(initModelRuntimeFromDBMock).toHaveBeenCalledWith(
+      service.db,
+      'user-1',
+      'magpie',
       undefined,
+    );
+  });
+
+  it('passes workspace context to initModelRuntimeFromDB', async () => {
+    const service = buildService('workspace-1');
+    await service.chat({ messages } as any);
+
+    expect(initModelRuntimeFromDBMock).toHaveBeenCalledWith(
+      service.db,
+      'user-1',
+      'p',
+      'workspace-1',
     );
   });
 });
 
-/**
- * A provider row whose `keyVaults` is null is the ordinary shape for a
- * deployment that supplies credentials through the environment: the row exists
- * so the provider can be enabled, and no per-user vault is ever written.
- *
- * `decrypt` splits its argument on `:` in its first statement, so handing that
- * null straight to it — which a `!` assertion used to allow — threw
- * `Cannot read properties of null (reading 'split')` out of every
- * `/api/v1/chat*` call, from inside a helper whose name gives no hint that a
- * credential lookup is what failed.
- */
 /**
  * A request that names no model used to ask for `gpt-3.5-turbo` on `openai`,
  * hard-coded here and unreachable by any caller — `ChatServiceConfig` only
@@ -151,58 +157,58 @@ describe('ChatService default model', () => {
   it('falls back to the product defaults, not to this service’s own literals', async () => {
     const service = new ChatService({} as LobeChatDatabase, 'user-1');
     (service as any).resolveOperationPermission = vi.fn().mockResolvedValue({ isPermitted: true });
-    (service as any).getApiKey = vi.fn().mockResolvedValue(JSON.stringify({ apiKey: 'k' }));
 
     chatMock.mockResolvedValue(
       new Response(JSON.stringify({ choices: [{ message: { content: 'hi' } }] }), {
         headers: { 'content-type': 'application/json' },
       }),
     );
-    initModelRuntimeWithUserPayloadMock.mockResolvedValue({ chat: chatMock });
+    initModelRuntimeFromDBMock.mockResolvedValue({ chat: chatMock });
 
     const result = await service.chat({ messages: [{ content: 'hi', role: 'user' }] } as any);
 
     expect(chatMock.mock.calls[0][0]).toMatchObject({ model: DEFAULT_MODEL });
-    expect(initModelRuntimeWithUserPayloadMock.mock.calls[0][0]).toBe(DEFAULT_PROVIDER);
+    expect(initModelRuntimeFromDBMock.mock.calls[0][2]).toBe(DEFAULT_PROVIDER);
     expect(result).toMatchObject({ model: DEFAULT_MODEL, provider: DEFAULT_PROVIDER });
   });
 });
 
-describe('ChatService.getApiKey provider credentials', () => {
-  const decrypt = vi.fn();
-
-  const serviceWith = (rows: unknown[]) => {
-    const service = new ChatService(
-      { query: { aiProviders: { findMany: vi.fn().mockResolvedValue(rows) } } } as any,
-      'user-1',
-    );
-    (service as any).buildWorkspaceWhere = vi.fn();
-    return service;
+describe('ChatService.resolveModelConfig model catalog scoping', () => {
+  const createMockDb = () => {
+    const where = vi
+      .fn()
+      .mockResolvedValue([
+        { agent: { id: 'agent-1' }, model: { id: 'magpie-model', providerId: 'magpie' } },
+      ]);
+    const innerJoin2 = vi.fn(() => ({ where }));
+    const innerJoin1 = vi.fn(() => ({ innerJoin: innerJoin2 }));
+    const from = vi.fn(() => ({ innerJoin: innerJoin1 }));
+    return {
+      query: { agentsToSessions: { findFirst: vi.fn().mockResolvedValue({ agentId: 'agent-1' }) } },
+      select: vi.fn(() => ({ from })),
+    } as unknown as LobeChatDatabase;
   };
 
-  const apiKey = (service: ChatService) => (service as any).getApiKey('openai');
+  beforeEach(() => vi.clearAllMocks());
 
-  beforeEach(async () => {
-    vi.clearAllMocks();
-    decrypt.mockResolvedValue({ plaintext: '{"apiKey":"from-vault"}' });
-    const { KeyVaultsGateKeeper } = await import('@/server/modules/KeyVaultsEncrypt');
-    (KeyVaultsGateKeeper.initWithEnvKey as any).mockResolvedValue({ decrypt });
+  it('scopes aiModels to the admin catalog in personal mode', async () => {
+    const service = new ChatService(createMockDb(), 'member-1');
+
+    const resolved = await service.resolveModelConfig({ sessionId: 'sess-1' });
+
+    expect(resolved).toMatchObject({ model: 'magpie-model', provider: 'magpie' });
+    expect(mockProviderConfigOwnerWhere).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to an empty vault when the row stores no key', async () => {
-    await expect(apiKey(serviceWith([{ id: 'openai', keyVaults: null }]))).resolves.toBe('{}');
-    expect(decrypt).not.toHaveBeenCalled();
-  });
+  it('scopes aiModels to the active workspace in workspace mode', async () => {
+    const service = new ChatService(createMockDb(), 'member-1', 'ws-1');
 
-  it('falls back to an empty vault when no row exists', async () => {
-    await expect(apiKey(serviceWith([]))).resolves.toBe('{}');
-    expect(decrypt).not.toHaveBeenCalled();
-  });
+    await service.resolveModelConfig({ sessionId: 'sess-1' });
 
-  it('still decrypts a row that does store a key', async () => {
-    await expect(apiKey(serviceWith([{ id: 'openai', keyVaults: 'iv:tag:data' }]))).resolves.toBe(
-      '{"apiKey":"from-vault"}',
+    expect(mockProviderConfigOwnerWhere).not.toHaveBeenCalled();
+    expect(mockBuildWorkspaceWhere).toHaveBeenCalledWith(
+      { userId: 'member-1', workspaceId: 'ws-1' },
+      expect.anything(),
     );
-    expect(decrypt).toHaveBeenCalledWith('iv:tag:data');
   });
 });

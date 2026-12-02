@@ -275,6 +275,7 @@ export const createDefaultAnthropicModels = async ({
   const modelList: { created_at: string; display_name: string; id: string }[] = [];
   const seenCursors = new Set<string>();
   const MAX_CATALOG_PAGES = 100;
+  let sawFinalPage = false;
   for (let pageCount = 0; ; pageCount++) {
     if (pageCount >= MAX_CATALOG_PAGES) {
       throw new Error('Anthropic model catalog exceeded page limit');
@@ -297,7 +298,14 @@ export const createDefaultAnthropicModels = async ({
     const page = await response.json();
     if (!Array.isArray(page?.data)) throw new Error('Invalid Anthropic model catalog');
     modelList.push(...page.data);
-    if (page.has_more === undefined || page.has_more === false) break;
+    if (page.has_more === false) {
+      sawFinalPage = true;
+      break;
+    }
+    if (page.has_more === undefined) {
+      if (pageCount > 0) throw new Error('Invalid Anthropic model catalog pagination');
+      break;
+    }
 
     const cursor = page.last_id;
     if (
@@ -318,7 +326,13 @@ export const createDefaultAnthropicModels = async ({
     displayName: model.display_name,
   }));
 
-  return processModelList(standardModelList, MODEL_LIST_CONFIGS.anthropic, 'anthropic');
+  const result = await processModelList(
+    standardModelList,
+    MODEL_LIST_CONFIGS.anthropic,
+    'anthropic',
+  );
+  if (sawFinalPage) listOptions?.markComplete?.();
+  return result;
 };
 
 /**

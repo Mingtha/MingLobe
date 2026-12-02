@@ -2,6 +2,7 @@ import { and, asc, count, eq, ilike, or } from 'drizzle-orm';
 
 import { aiModels } from '@/database/schemas';
 import type { LobeChatDatabase } from '@/database/type';
+import { providerConfigOwnerWhere } from '@/database/utils/providerConfigOwner';
 
 import { BaseService } from '../common/base.service';
 import { processPaginationConditions } from '../helpers/pagination';
@@ -29,6 +30,12 @@ export class ModelService extends BaseService {
     super(db, userId, workspaceId);
   }
 
+  private buildModelWhere(condition?: { userId?: string }) {
+    if (this.workspaceId) return this.buildPermissionWhere(aiModels, condition);
+    if (condition?.userId) return providerConfigOwnerWhere(aiModels);
+    return undefined;
+  }
+
   /**
    * Get model list
    * @param request Query request parameters
@@ -51,7 +58,7 @@ export class ModelService extends BaseService {
       const conditions = [];
 
       // Add permission condition directly to the main conditions array
-      const permissionWhere = this.buildPermissionWhere(aiModels, permissionResult.condition);
+      const permissionWhere = this.buildModelWhere(permissionResult.condition);
       if (permissionWhere) conditions.push(permissionWhere);
 
       // Handle ModelsListQuery-specific parameters
@@ -131,7 +138,7 @@ export class ModelService extends BaseService {
 
       const conditions = [eq(aiModels.providerId, providerId), eq(aiModels.id, modelId)];
 
-      const permissionWhere = this.buildPermissionWhere(aiModels, permissionResult.condition);
+      const permissionWhere = this.buildModelWhere(permissionResult.condition);
       if (permissionWhere) conditions.push(permissionWhere);
 
       const model = await this.db.query.aiModels.findFirst({ where: and(...conditions) });

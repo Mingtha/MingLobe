@@ -475,6 +475,7 @@ export class LobeGithubCopilotAI implements LobeRuntimeAI {
         if (options?.requireComplete && !Array.isArray(models)) {
           throw new Error('Invalid GitHub Copilot model catalog');
         }
+        if (Array.isArray(models)) options?.markComplete?.();
 
         // Transform Copilot models to ChatModelCard format
         return (models ?? []).map((model: any) => ({

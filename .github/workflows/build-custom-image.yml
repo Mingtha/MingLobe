@@ -33,7 +33,7 @@ jobs:
         with:
           images: ghcr.io/mingtha/minglobe
           tags: |
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/custom/main' }}
             type=sha,prefix=
 
       - uses: docker/build-push-action@v6

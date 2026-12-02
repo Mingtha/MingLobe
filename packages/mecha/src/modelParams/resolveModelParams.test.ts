@@ -314,6 +314,37 @@ describe('resolveModelParams', () => {
       expect(off.resolvedExtendParams?.enabledSearch).toBeUndefined();
     });
   });
+
+  describe('function calling capability', () => {
+    it('honors explicit userModelRow.abilities.functionCall over card and missing-card defaults', async () => {
+      const live = providers({
+        getUserModelRow: async () => ({ abilities: { functionCall: false } }),
+      });
+
+      const resolved = await resolveModelParams(
+        request({ model: 'gpt-4', provider: 'openai' }),
+        live,
+      );
+      expect(resolved.capabilities.isCanUseFC('gpt-4', 'openai')).toBe(false);
+      // Unfrozen lookup for another model still reads its card.
+      expect(resolved.capabilities.isCanUseFC('plain', 'openai')).toBe(false);
+
+      const magpieLive = providers({
+        getUserModelRow: async () => ({ abilities: { functionCall: false } }),
+      });
+      const facts = await readFrozenModelFacts(
+        request({ model: 'custom/no-fc', provider: 'magpie' }),
+        magpieLive,
+      );
+      const frozen = await resolveModelParams(
+        request({ model: 'custom/no-fc', provider: 'magpie' }),
+        createFrozenModelParamsProviders(facts),
+      );
+      expect(frozen.capabilities.isCanUseFC('custom/no-fc', 'magpie')).toBe(false);
+      // A different model (e.g. compression) does not inherit the frozen model's disablement.
+      expect(frozen.capabilities.isCanUseFC('other-model', 'magpie')).toBe(true);
+    });
+  });
 });
 
 describe('resolveHistoryCount', () => {

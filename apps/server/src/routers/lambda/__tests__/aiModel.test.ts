@@ -264,9 +264,10 @@ describe('aiModelRouter', () => {
 
   it('allows only the provider-config admin to fetch and sync any provider on the server', async () => {
     const syncRemoteModels = vi.fn(async (_provider: string, fetch: () => Promise<unknown>) => {
-      expect(await fetch()).toMatchObject([
-        { id: 'remote-image', settings: undefined, type: 'image' },
-      ]);
+      expect(await fetch()).toMatchObject({
+        complete: true,
+        models: [{ id: 'remote-image', settings: undefined, type: 'image' }],
+      });
       return { duplicateIds: [], removedCount: 0 };
     });
     vi.mocked(AiModelModel).mockImplementation(function () {
@@ -275,7 +276,10 @@ describe('aiModelRouter', () => {
     const caller = aiModelRouter.createCaller(mockCtx);
     const providerId = 'custom-gateway';
     const model = { id: 'remote-image', type: 'image' };
-    const models = vi.fn().mockResolvedValue([model]);
+    const models = vi.fn(async (opts?: { markComplete?: () => void }) => {
+      opts?.markComplete?.();
+      return [model];
+    });
     mockInitRuntime.mockResolvedValue({ models });
 
     mockIsProviderConfigAdmin.mockResolvedValueOnce(false);
@@ -289,10 +293,30 @@ describe('aiModelRouter', () => {
       duplicateIds: [],
       removedCount: 0,
     });
-    expect(models).toHaveBeenCalledWith({ requireComplete: true, signal: expect.any(AbortSignal) });
+    expect(models).toHaveBeenCalledWith({
+      markComplete: expect.any(Function),
+      requireComplete: true,
+      signal: expect.any(AbortSignal),
+    });
     expect(mockInitRuntime.mock.calls[0].slice(1)).toEqual([mockCtx.userId, providerId, undefined]);
     expect(syncRemoteModels).toHaveBeenCalledWith(providerId, expect.any(Function));
-    models.mockResolvedValueOnce({ error: 'invalid catalog' });
+
+    syncRemoteModels.mockImplementationOnce(
+      async (_provider: string, fetch: () => Promise<unknown>) => {
+        expect(await fetch()).toMatchObject({
+          complete: false,
+          models: [{ id: 'remote-image', settings: undefined, type: 'image' }],
+        });
+        return { duplicateIds: [], removedCount: 0 };
+      },
+    );
+    models.mockResolvedValueOnce([model]);
+    await expect(caller.syncProviderModels({ providerId })).resolves.toEqual({
+      duplicateIds: [],
+      removedCount: 0,
+    });
+
+    models.mockResolvedValueOnce({ error: 'invalid catalog' } as any);
     await expect(caller.syncProviderModels({ providerId })).rejects.toMatchObject({
       code: 'BAD_GATEWAY',
     });

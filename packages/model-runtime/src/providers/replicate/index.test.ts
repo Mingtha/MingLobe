@@ -45,8 +45,10 @@ describe('LobeReplicateAI models', () => {
       })),
     };
 
-    const models = await runtime.models({ requireComplete: true });
+    const markComplete = vi.fn();
+    const models = await runtime.models({ markComplete, requireComplete: true });
     expect(pagesRead).toBe(6);
+    expect(markComplete).not.toHaveBeenCalled();
     expect(models.some((m) => m.id === 'org/should-not-read-second-page')).toBe(false);
 
     (runtime as any).client.paginate = vi.fn(() => ({

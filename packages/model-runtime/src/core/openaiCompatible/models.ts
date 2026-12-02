@@ -33,6 +33,7 @@ export const listOpenAICompatibleModels = async (
   const log = debug(`${runtime.logPrefix}:models`);
   log('fetching available models');
 
+  let isStandardComplete = false;
   let resultModels: ChatModelCard[];
   if (typeof models === 'function') {
     log('using custom models function');
@@ -46,6 +47,9 @@ export const listOpenAICompatibleModels = async (
     const list = await (listOptions?.signal
       ? runtime.client.models.list({ signal: listOptions.signal })
       : runtime.client.models.list());
+    if (listOptions?.requireComplete && !Array.isArray(list?.data)) {
+      throw new Error('Invalid OpenAI-compatible model catalog');
+    }
     resultModels = list.data
       .filter((model) => {
         return CHAT_MODELS_BLOCK_LIST.every((keyword) => !model.id.toLowerCase().includes(keyword));
@@ -88,6 +92,7 @@ export const listOpenAICompatibleModels = async (
       })
 
       .filter(Boolean) as ChatModelCard[];
+    isStandardComplete = Array.isArray(list?.data);
   }
 
   log('fetched %d models', resultModels.length);
@@ -95,7 +100,9 @@ export const listOpenAICompatibleModels = async (
   // Magpie exposes native image cards with their real IDs; do not add chat-backed aliases.
   if (factory.provider === ModelProvider.Magpie) return resultModels;
 
-  return await postProcessModelList(resultModels, (modelId) =>
+  const processed = await postProcessModelList(resultModels, (modelId) =>
     getModelPropertyWithFallback<AiModelType>(modelId, 'type'),
   );
+  if (isStandardComplete) listOptions?.markComplete?.();
+  return processed;
 };

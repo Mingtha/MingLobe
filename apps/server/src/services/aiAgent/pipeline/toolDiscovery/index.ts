@@ -340,12 +340,8 @@ export const discoverTools = async (
 
   // The rest of the run's model facts, read here because this stage already
   // holds the loaded bank and the user's model row.
-  const { modelFacts, modelMediaCapabilities, searchDecision } = await resolveModelContext(
-    deps,
-    ctx,
-    builtinModels,
-    modelMetadataTask,
-  );
+  const { activeModelAbilities, modelFacts, modelMediaCapabilities, searchDecision } =
+    await resolveModelContext(deps, ctx, builtinModels, modelMetadataTask);
 
   if (!toolReads) {
     log('execAgent: tools disabled by disableTools flag, skipping all tool discovery');
@@ -445,9 +441,16 @@ export const discoverTools = async (
     );
     log('execAgent: got %d connector manifests', connectorManifests.length);
 
-    // 5b. Get model abilities from model-bank for function calling support check
+    // 5b. Get model abilities from DB row / model-bank for function calling support check
     const isModelSupportToolUse = (m: string, p: string) => {
-      const info = builtinModels.find((item) => item.id === m && item.providerId === p);
+      if (
+        m === model &&
+        p === provider &&
+        typeof activeModelAbilities?.functionCall === 'boolean'
+      ) {
+        return activeModelAbilities.functionCall;
+      }
+      const info = findModelCard(builtinModels, m, p);
       return info?.abilities?.functionCall ?? true;
     };
 
@@ -527,7 +530,11 @@ export const discoverTools = async (
     }
 
     // Dynamically inject turn-scoped builtin tools.
-    const modelAbilities = findModelCard(builtinModels, model, provider)?.abilities;
+    const cardAbilities = findModelCard(builtinModels, model, provider)?.abilities;
+    const modelAbilities =
+      activeModelAbilities && Object.keys(activeModelAbilities).length > 0
+        ? { ...cardAbilities, ...activeModelAbilities }
+        : cardAbilities;
     agentPlugins = [
       ...new Set([
         ...agentPlugins,
@@ -814,6 +821,7 @@ export const discoverTools = async (
     //
     // There is no per-agent switch: Labs → Self-evolving covers every agent.
     if (
+      isModelSupportToolUse(model, provider) &&
       !shareGate &&
       !disableSelfFeedbackIntentTool &&
       (!exclusivePluginIds || exclusivePluginIds.includes(SELF_FEEDBACK_INTENT_IDENTIFIER))

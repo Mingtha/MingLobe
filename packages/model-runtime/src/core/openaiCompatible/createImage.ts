@@ -1,5 +1,6 @@
 import createDebug from 'debug';
 import type { RuntimeImageGenParamsValue } from 'model-bank';
+import { ModelProvider } from 'model-bank';
 import type OpenAI from 'openai';
 
 import type {
@@ -156,11 +157,13 @@ async function generateByImageMode(
       ? {
           modelUsage: convertOpenAIImageUsage(
             img.usage,
-            await getModelPricing(
-              imageOptions?.pricingModel ?? routingModel,
-              provider,
-              imageOptions?.pricingContext,
-            ),
+            provider === ModelProvider.Magpie
+              ? undefined
+              : await getModelPricing(
+                  imageOptions?.pricingModel ?? routingModel,
+                  provider,
+                  imageOptions?.pricingContext,
+                ),
           ),
         }
       : {}),

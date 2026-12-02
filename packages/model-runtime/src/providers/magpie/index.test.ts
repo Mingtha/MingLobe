@@ -719,4 +719,13 @@ describe('the model list magpie serves', () => {
       ]),
     );
   });
+
+  it('calls markComplete after returning a validated Magpie catalog', async () => {
+    const client = { models: { list: serveModels([model({ id: 'openai/gpt-5.6-sol' })]) } } as any;
+    const markComplete = vi.fn();
+
+    await params.models!({ client, listOptions: { markComplete, requireComplete: true } } as any);
+
+    expect(markComplete).toHaveBeenCalledTimes(1);
+  });
 });

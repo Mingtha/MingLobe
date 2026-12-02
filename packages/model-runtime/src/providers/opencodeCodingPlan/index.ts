@@ -474,10 +474,12 @@ export const params = {
       // 1. Try API first (real-time available models), enriched with models.dev.
       const modelsPage = await client.models.list({ signal: listOptions?.signal });
       const apiModels = modelsPage.data;
-      return processMultiProviderModelList(
+      const result = await processMultiProviderModelList(
         apiModels.map((m: { id: string }) => enrichWithModelsDev(m.id, modelsDev[m.id])),
         'opencodecodingplan',
       );
+      if (Array.isArray(apiModels)) listOptions?.markComplete?.();
+      return result;
     } catch (error) {
       if (listOptions?.requireComplete) throw error;
       // 2. Fallback to models.dev (if we got data) enriched with itself.

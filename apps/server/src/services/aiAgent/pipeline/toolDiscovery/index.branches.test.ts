@@ -31,9 +31,15 @@ vi.mock('@/business/client/model-bank/loadModels', () => ({
 vi.mock('@/server/services/agentSignal/featureGate', () => ({
   isAgentSignalEnabledForUser: vi.fn().mockResolvedValue(true),
 }));
+const { aiModelState } = vi.hoisted(() => ({
+  aiModelState: {
+    row: undefined as { abilities?: Record<string, unknown> } | undefined,
+  },
+}));
+
 vi.mock('@/database/models/aiModel', () => ({
   AiModelModel: class {
-    findByIdAndProvider = vi.fn().mockResolvedValue(undefined);
+    findByIdAndProvider = vi.fn(async () => aiModelState.row);
   },
 }));
 vi.mock('@/database/models/aiProvider', () => ({
@@ -215,6 +221,7 @@ const lastEngineOptions = () =>
   vi.mocked(createServerAgentToolsEngine).mock.calls.at(-1)?.[1] as Record<string, any>;
 
 beforeEach(() => {
+  aiModelState.row = undefined;
   deviceGatewayState.isConfigured = false;
   chatGroupState.roster = [];
   projectState.coordinatorAgentId = 'coordinator-1';
@@ -764,4 +771,24 @@ describe('discoverTools — exact eval mock bindings', () => {
       }
     },
   );
+});
+
+describe('discoverTools — model abilities override', () => {
+  it('omits native tool schemas when the DB model row sets abilities.functionCall to false', async () => {
+    aiModelState.row = { abilities: { functionCall: false } };
+
+    const result = await run({
+      agentConfig: { plugins: ['skill-1'] },
+      installedPlugins: [
+        {
+          identifier: 'skill-1',
+          manifest: skillManifest('skill-1'),
+        },
+      ],
+    }).promise;
+
+    expect(result.tools ?? []).toEqual([]);
+    expect(result.toolsResult.enabledToolIds).toEqual([]);
+    expect(lastEngineOptions().modelAbilities).toEqual({ functionCall: false });
+  });
 });

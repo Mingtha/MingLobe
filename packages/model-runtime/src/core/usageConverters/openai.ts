@@ -224,7 +224,10 @@ export const convertOpenAIImageUsage = (usage: OpenAIImageUsage, pricing?: Prici
     typeof input?.image_tokens === 'number' && typeof input.text_tokens === 'number';
   // Older GPT Image responses report only image output tokens, without a breakdown.
   const imageOnlyOutput =
-    hasInputSplit && !output && !pricing?.units.some(({ name }) => name === 'textOutput');
+    hasInputSplit &&
+    !output &&
+    !!pricing?.units.some(({ name }) => name === 'imageOutput') &&
+    !pricing.units.some(({ name }) => name === 'textOutput');
   const data: ModelTokensUsage = {
     inputImageTokens: input?.image_tokens,
     inputTextTokens: input?.text_tokens,

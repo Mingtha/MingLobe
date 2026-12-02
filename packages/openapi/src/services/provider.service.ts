@@ -4,6 +4,8 @@ import { and, asc, count, desc, eq, ilike, or } from 'drizzle-orm';
 import type { AiProviderSelectItem } from '@/database/schemas';
 import { aiModels, aiProviders } from '@/database/schemas';
 import type { LobeChatDatabase } from '@/database/type';
+import { providerConfigOwnerWhere } from '@/database/utils/providerConfigOwner';
+import { lockRemoteModelCatalog } from '@/database/utils/remoteModelCatalog';
 import { KeyVaultsGateKeeper } from '@/server/modules/KeyVaultsEncrypt';
 
 import { BaseService } from '../common/base.service';
@@ -74,6 +76,12 @@ export class ProviderService extends BaseService {
     }
   }
 
+  private buildProviderWhere(condition?: { userId?: string }) {
+    if (this.workspaceId) return this.buildPermissionWhere(aiProviders, condition);
+    if (condition?.userId) return providerConfigOwnerWhere(aiProviders);
+    return undefined;
+  }
+
   private async transformProviderRecord(
     provider: AiProviderSelectItem,
   ): Promise<ProviderDetailResponse> {
@@ -95,7 +103,7 @@ export class ProviderService extends BaseService {
 
       const conditions = [] as any[];
 
-      const permissionWhere = this.buildPermissionWhere(aiProviders, permissionResult.condition);
+      const permissionWhere = this.buildProviderWhere(permissionResult.condition);
       if (permissionWhere) conditions.push(permissionWhere);
 
       if (request.keyword) {
@@ -149,9 +157,10 @@ export class ProviderService extends BaseService {
     });
 
     try {
-      const permissionResult = await this.resolveOperationPermission('AI_PROVIDER_READ', {
-        targetProviderId: request.id,
-      });
+      const permissionResult = await this.resolveOperationPermission(
+        'AI_PROVIDER_READ',
+        this.workspaceId ? { targetProviderId: request.id } : undefined,
+      );
 
       if (!permissionResult.isPermitted) {
         throw this.createAuthorizationError(permissionResult.message || '无权访问 Provider 详情');
@@ -159,7 +168,7 @@ export class ProviderService extends BaseService {
 
       const whereConditions = [eq(aiProviders.id, request.id)];
 
-      const permissionWhere = this.buildPermissionWhere(aiProviders, permissionResult.condition);
+      const permissionWhere = this.buildProviderWhere(permissionResult.condition);
       if (permissionWhere) whereConditions.push(permissionWhere);
 
       const whereCondition =
@@ -336,6 +345,8 @@ export class ProviderService extends BaseService {
       }
 
       await this.db.transaction(async (tx) => {
+        await lockRemoteModelCatalog(tx, request.id, this.workspaceId);
+
         const modelConditions = [eq(aiModels.providerId, request.id)];
 
         const modelPermissionWhere = this.buildPermissionWhere(

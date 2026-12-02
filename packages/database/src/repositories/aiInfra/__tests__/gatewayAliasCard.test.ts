@@ -188,7 +188,114 @@ describe('AiInfraRepos gateway alias models', () => {
       maxOutput: 32_768,
       releasedAt: '2026-09-29',
     });
-    expect(model.pricing).toBeDefined();
+    expect(model.pricing).toBeUndefined();
+  });
+
+  it('does not backfill vendor official reference pricing onto Magpie rows lacking pricing', async () => {
+    const pricing = {
+      units: [
+        {
+          name: 'textInput' as const,
+          rate: 2,
+          strategy: 'fixed' as const,
+          unit: 'millionTokens' as const,
+        },
+      ],
+    };
+    vi.spyOn(repo as any, 'getModelBankModels').mockResolvedValue([
+      { ...bankCard, pricing },
+      { id: 'gpt-image-1', pricing, providerId: 'openai', type: 'image' },
+      { id: 'text-embedding-3-large', pricing, providerId: 'openai', type: 'embedding' },
+    ]);
+    vi.spyOn(repo.aiModelModel, 'getAllModels').mockResolvedValue([
+      {
+        abilities: {},
+        enabled: true,
+        id: 'openai/gpt-6.1-sol',
+        providerId: 'magpie',
+        source: 'remote',
+        type: 'chat',
+      },
+      {
+        enabled: true,
+        id: 'openai/gpt-image-1',
+        providerId: 'magpie',
+        source: 'remote',
+        type: 'image',
+      },
+      {
+        enabled: true,
+        id: 'openai/text-embedding-3-large',
+        providerId: 'magpie',
+        source: 'remote',
+        type: 'embedding',
+      },
+    ] as unknown as EnabledAiModel[]);
+    vi.spyOn(repo, 'getAiProviderList').mockResolvedValue([
+      { enabled: true, id: 'magpie', source: 'builtin' },
+    ] as AiProviderListItem[]);
+
+    const models = await repo.getEnabledModels();
+    expect(models).toHaveLength(3);
+    for (const model of models) {
+      expect(model.pricing).toBeUndefined();
+    }
+  });
+
+  it('preserves explicit gateway pricing on Magpie rows and official pricing on same-provider rows', async () => {
+    const bankPricing = {
+      units: [
+        {
+          name: 'textInput' as const,
+          rate: 2,
+          strategy: 'fixed' as const,
+          unit: 'millionTokens' as const,
+        },
+      ],
+    };
+    const magpiePricing = {
+      units: [
+        {
+          name: 'textInput' as const,
+          rate: 9,
+          strategy: 'fixed' as const,
+          unit: 'millionTokens' as const,
+        },
+      ],
+    };
+    vi.spyOn(repo as any, 'getModelBankModels').mockResolvedValue([
+      { ...bankCard, pricing: bankPricing },
+    ]);
+    vi.spyOn(repo.aiModelModel, 'getAllModels').mockResolvedValue([
+      {
+        abilities: {},
+        enabled: true,
+        id: 'openai/gpt-6.1-sol',
+        pricing: magpiePricing,
+        providerId: 'magpie',
+        source: 'remote',
+        type: 'chat',
+      },
+      {
+        abilities: {},
+        enabled: true,
+        id: 'gpt-6.1-sol',
+        providerId: 'openai',
+        source: 'remote',
+        type: 'chat',
+      },
+    ] as unknown as EnabledAiModel[]);
+    vi.spyOn(repo, 'getAiProviderList').mockResolvedValue([
+      { enabled: true, id: 'magpie', source: 'builtin' },
+      { enabled: true, id: 'openai', source: 'builtin' },
+    ] as AiProviderListItem[]);
+
+    const models = await repo.getEnabledModels();
+    const magpieModel = models.find((m) => m.providerId === 'magpie');
+    const openaiModel = models.find((m) => m.providerId === 'openai');
+
+    expect(magpieModel?.pricing).toEqual(magpiePricing);
+    expect(openaiModel?.pricing).toEqual(bankPricing);
   });
 
   it('leaves unprefixed custom models untouched', async () => {

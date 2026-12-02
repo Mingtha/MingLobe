@@ -187,6 +187,36 @@ describe('AiModelModel coverage edges', () => {
     ).toMatchObject({ source: 'remote' });
   });
 
+  it('upserts without pruning stale remote models when complete is false', async () => {
+    await serverDB.insert(aiProviders).values({ id: providerId, source: 'custom', userId });
+    await serverDB.insert(aiModels).values([
+      { enabled: true, id: 'kept-by-incomplete-sync', providerId, source: 'remote', userId },
+      { enabled: false, id: 'updated-by-incomplete-sync', providerId, source: 'remote', userId },
+    ]);
+
+    await model.syncRemoteModels(providerId, async () => ({
+      complete: false,
+      models: [
+        { abilities: { functionCall: false }, id: 'updated-by-incomplete-sync', type: 'chat' },
+        { id: 'new-from-incomplete-sync', type: 'chat' },
+      ],
+    }));
+
+    expect(await findRow('kept-by-incomplete-sync')).toMatchObject({
+      enabled: true,
+      source: 'remote',
+    });
+    expect(await findRow('updated-by-incomplete-sync')).toMatchObject({
+      abilities: { functionCall: false },
+      enabled: false,
+      source: 'remote',
+    });
+    expect(await findRow('new-from-incomplete-sync')).toMatchObject({
+      source: 'remote',
+      type: 'chat',
+    });
+  });
+
   describe('getAllModelReasoningConfigs', () => {
     it('skips rows whose chatConfig key is present but null', async () => {
       await serverDB.insert(aiModels).values([

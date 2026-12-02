@@ -10,6 +10,13 @@ import { deleteMember, listMembers, setMemberDisabled } from '@/server/services/
 const adminConfigProcedure = authedProcedure.use(serverDatabase).use(async (opts) => {
   const { ctx } = opts;
 
+  if (ctx.apiKeyScopes !== undefined) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'API keys cannot access adminConfig',
+    });
+  }
+
   return opts.next({
     ctx: { isAdmin: await isProviderConfigAdmin(ctx.serverDB, ctx.userId) },
   });

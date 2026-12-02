@@ -115,5 +115,5 @@ export const resolveModelContext = async (
     providerSearchMode: activeProviderMetadata?.settings?.searchMode,
   });
 
-  return { modelFacts, modelMediaCapabilities, searchDecision };
+  return { activeModelAbilities, modelFacts, modelMediaCapabilities, searchDecision };
 };

@@ -348,6 +348,7 @@ const fetchMagpieModels = async (
     [...routedChats.values()],
     ModelProvider.Magpie,
   );
+  listOptions?.markComplete?.();
   return [
     ...chatCards
       .filter(({ type }) => type === 'chat')

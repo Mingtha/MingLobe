@@ -685,6 +685,7 @@ describe('aiProviderRouter', () => {
     it('reads the runtime state without decrypted keys', async () => {
       vi.mocked(AiInfraRepos).prototype.getAiProviderRuntimeState = vi.fn().mockResolvedValue({
         ...mockRuntimeState,
+        enabledAiProviders: [{ id: 'openai', source: 'builtin' }],
         runtimeConfig: { openai: { keyVaults: { apiKey: 'sk-secret' } } },
       });
 
@@ -692,6 +693,7 @@ describe('aiProviderRouter', () => {
       const result = await caller.getAiProviderRuntimeState({});
 
       expect(result.runtimeConfig.openai.keyVaults).toEqual({});
+      expect(result.providerBindingAgentTypes).toEqual({});
     });
   });
 });

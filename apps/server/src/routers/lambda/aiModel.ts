@@ -57,6 +57,7 @@ const fetchProviderModelSnapshot = async (
 ) => {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let complete = false;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       reject(new TRPCError({ code: 'TIMEOUT', message: 'Provider model list request timed out' }));
@@ -65,7 +66,13 @@ const fetchProviderModelSnapshot = async (
   });
   try {
     const models: ChatModelCard[] | undefined = await Promise.race([
-      runtime.models({ requireComplete: true, signal: controller.signal }),
+      runtime.models({
+        markComplete: () => {
+          complete = true;
+        },
+        requireComplete: true,
+        signal: controller.signal,
+      }),
       timeout,
     ]);
     if (
@@ -77,7 +84,7 @@ const fetchProviderModelSnapshot = async (
         message: 'Provider returned an invalid model list',
       });
     }
-    return models;
+    return { complete, models };
   } finally {
     clearTimeout(timer);
   }
@@ -158,34 +165,37 @@ export const aiModelRouter = router({
         ctx.workspaceId ?? undefined,
       );
       const synced = await ctx.aiModelModel.syncRemoteModels(provider, async () => {
-        const models = await fetchProviderModelSnapshot(runtime);
+        const { complete, models } = await fetchProviderModelSnapshot(runtime);
 
-        return models.map((model) => ({
-          abilities: {
-            audio: model.audio,
-            files: model.files,
-            functionCall: model.functionCall,
-            imageOutput: model.imageOutput,
-            reasoning: model.reasoning,
-            search: model.search,
-            video: model.video,
-            vision: model.vision,
-          },
-          config: model.maxOutput ? { remoteMaxOutput: model.maxOutput } : undefined,
-          contextWindowTokens: model.contextWindowTokens,
-          description: model.description,
-          displayName: model.displayName,
-          enabled: model.enabled ?? false,
-          id: model.id,
-          parameters: model.parameters,
-          pricing: model.pricing,
-          releasedAt: model.releasedAt,
-          settings:
-            provider === ModelProvider.Magpie
-              ? { ...model.settings, gatewayExtendParams: model.settings?.extendParams ?? [] }
-              : model.settings,
-          type: model.type ?? 'chat',
-        }));
+        return {
+          complete,
+          models: models.map((model) => ({
+            abilities: {
+              audio: model.audio,
+              files: model.files,
+              functionCall: model.functionCall,
+              imageOutput: model.imageOutput,
+              reasoning: model.reasoning,
+              search: model.search,
+              video: model.video,
+              vision: model.vision,
+            },
+            config: model.maxOutput ? { remoteMaxOutput: model.maxOutput } : undefined,
+            contextWindowTokens: model.contextWindowTokens,
+            description: model.description,
+            displayName: model.displayName,
+            enabled: model.enabled ?? false,
+            id: model.id,
+            parameters: model.parameters,
+            pricing: model.pricing,
+            releasedAt: model.releasedAt,
+            settings:
+              provider === ModelProvider.Magpie
+                ? { ...model.settings, gatewayExtendParams: model.settings?.extendParams ?? [] }
+                : model.settings,
+            type: model.type ?? 'chat',
+          })),
+        };
       });
       if (synced === undefined) {
         throw new TRPCError({ code: 'NOT_FOUND', message: 'Provider no longer exists' });

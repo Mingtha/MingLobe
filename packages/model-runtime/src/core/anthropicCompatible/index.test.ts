@@ -71,13 +71,27 @@ describe('full Anthropic catalog snapshots', () => {
       fetch
         .mockResolvedValueOnce(Response.json(firstPage))
         .mockResolvedValueOnce(Response.json({ data: [{ id: 'second' }], has_more: false }))
+        .mockResolvedValueOnce(Response.json({ data: [{ id: 'single-without-has-more' }] }))
+        .mockResolvedValueOnce(Response.json(firstPage))
+        .mockResolvedValueOnce(Response.json({ data: [{ id: 'missing-has-more-on-page-2' }] }))
         .mockResolvedValueOnce(Response.json(firstPage))
         .mockResolvedValueOnce(Response.json({}));
 
       const runtime = createRuntime();
-      const models = await runtime.models({ requireComplete: true });
+      const markComplete = vi.fn();
+      const models = await runtime.models({ markComplete, requireComplete: true });
       expect(models.map(({ id }) => id)).toEqual(['first', 'second']);
+      expect(markComplete).toHaveBeenCalledTimes(1);
       expect(String(fetch.mock.calls[1]?.[0])).toContain('after_id=first');
+
+      const markPartial = vi.fn();
+      const singlePage = await runtime.models({ markComplete: markPartial, requireComplete: true });
+      expect(singlePage.map(({ id }) => id)).toEqual(['single-without-has-more']);
+      expect(markPartial).not.toHaveBeenCalled();
+
+      await expect(runtime.models({ requireComplete: true })).rejects.toThrow(
+        'Invalid Anthropic model catalog pagination',
+      );
       await expect(runtime.models({ requireComplete: true })).rejects.toThrow(
         'Invalid Anthropic model catalog',
       );

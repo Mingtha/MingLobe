@@ -230,13 +230,12 @@ export const aiProviderRouter = router({
         ctx.aiModelModel.getAllModelReasoningConfigs(),
       ]);
       const state = { ...scopedState, modelReasoningConfigs };
-      const providerBindingAgentTypes = resolveProviderBindingAgentTypes(state);
 
       // restricted API keys must not exfiltrate decrypted provider credentials
       if (ctx.hideProviderKeys) {
         return {
           ...state,
-          providerBindingAgentTypes,
+          providerBindingAgentTypes: {},
           runtimeConfig: Object.fromEntries(
             Object.entries(state.runtimeConfig).map(([id, config]) => [
               id,
@@ -246,7 +245,7 @@ export const aiProviderRouter = router({
         };
       }
 
-      return { ...state, providerBindingAgentTypes };
+      return { ...state, providerBindingAgentTypes: resolveProviderBindingAgentTypes(state) };
     }),
 
   /**

@@ -718,6 +718,34 @@ describe('convertOpenAIImageUsage', () => {
     expect(result).not.toHaveProperty('cost');
   });
 
+  it.each([
+    ['undefined pricing', undefined],
+    [
+      'pricing without imageOutput',
+      {
+        units: [{ name: 'textInput', rate: 5, strategy: 'fixed', unit: 'millionTokens' }],
+      } as Pricing,
+    ],
+  ])('does not infer outputImageTokens when pricing is %s', (_label, pricing) => {
+    const result = convertOpenAIImageUsage(
+      {
+        ...totals,
+        input_tokens_details: { image_tokens: 80, text_tokens: 20 },
+      },
+      pricing,
+    );
+
+    expect(result).toMatchObject({
+      inputImageTokens: 80,
+      inputTextTokens: 20,
+      totalInputTokens: 100,
+      totalOutputTokens: 900,
+      totalTokens: 1000,
+    });
+    expect(result.outputImageTokens).toBeUndefined();
+    expect(result).not.toHaveProperty('cost');
+  });
+
   it('prices reported text and image output separately', () => {
     const result = convertOpenAIImageUsage(
       {

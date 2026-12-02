@@ -486,6 +486,10 @@ export class AiInfraRepos {
     const hasGatewaySettings =
       row.source === AiModelSourceEnum.Remote &&
       (row.providerId === ModelProvider.Magpie || Array.isArray(row.settings?.gatewayExtendParams));
+    const isGatewayRow =
+      row.providerId === ModelProvider.Magpie ||
+      hasGatewaySettings ||
+      card.providerId !== row.providerId;
 
     return {
       ...card,
@@ -502,7 +506,7 @@ export class AiInfraRepos {
         row.displayName && row.displayName !== row.id ? row.displayName : card.displayName,
       maxOutput,
       parameters: !isEmpty(row.parameters) ? row.parameters : card.parameters,
-      pricing: row.pricing || card.pricing,
+      pricing: isGatewayRow ? row.pricing : row.pricing || card.pricing,
       releasedAt: row.releasedAt || card.releasedAt,
       // The gateway already resolved the supported controls, including an empty set.
       settings: hasGatewaySettings

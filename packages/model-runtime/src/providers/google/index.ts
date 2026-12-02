@@ -648,6 +648,7 @@ export class LobeGoogleAI implements LobeRuntimeAI {
       const magpieModels = modelList.filter(
         ({ description }) => typeof description === 'string' && description.endsWith(' via magpie'),
       );
+      let magpieMetadataComplete = true;
       if (magpieModels.length) {
         const signal = AbortSignal.timeout(5000);
         try {
@@ -671,6 +672,7 @@ export class LobeGoogleAI implements LobeRuntimeAI {
           }
         } catch (error) {
           if (options?.requireComplete || options?.signal?.aborted) throw error;
+          magpieMetadataComplete = false;
           log('Magpie model metadata unavailable: %O', error);
         }
       }
@@ -692,7 +694,9 @@ export class LobeGoogleAI implements LobeRuntimeAI {
 
       const { MODEL_LIST_CONFIGS, processModelList } = await import('../../utils/modelParse');
 
-      return processModelList(processedModels, MODEL_LIST_CONFIGS.google, 'google');
+      const result = await processModelList(processedModels, MODEL_LIST_CONFIGS.google, 'google');
+      if (magpieMetadataComplete) options?.markComplete?.();
+      return result;
     } catch (error) {
       log('Failed to fetch Google models: %O', error);
       throw error;

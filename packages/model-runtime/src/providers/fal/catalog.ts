@@ -130,7 +130,7 @@ const listCategory = async (
   apiKey: string,
   [category, type]: FalGenerationCategory,
   options?: ModelListOptions,
-) => {
+): Promise<{ complete: boolean; items: FalModelListItem[] }> => {
   const items: FalModelListItem[] = [];
   let cursor: string | undefined;
 
@@ -152,7 +152,7 @@ const listCategory = async (
       // Keep the pages already listed; only a category whose first page fails is lost
       if (page === 0 || options?.requireComplete) throw error;
       log('fal catalog %s stopped at page %d: %O', category, page, error);
-      break;
+      return { complete: false, items };
     }
 
     if (
@@ -166,16 +166,22 @@ const listCategory = async (
       if (item) items.push(item);
     }
 
-    if (!result.has_more) return items;
+    if (!result.has_more) {
+      return {
+        complete:
+          Array.isArray(result.models) && !(result.has_more === undefined && result.next_cursor),
+        items,
+      };
+    }
     if (!result.next_cursor || result.next_cursor === cursor) {
       if (options?.requireComplete) throw new Error('fal catalog returned an invalid cursor');
-      break;
+      return { complete: false, items };
     }
     cursor = result.next_cursor;
   }
 
   if (options?.requireComplete) throw new Error('fal catalog exceeded its page limit');
-  return items;
+  return { complete: false, items };
 };
 
 /**
@@ -185,7 +191,7 @@ const listCategory = async (
  * failure of every category (e.g. an invalid key) is thrown.
  */
 export const listFalGenerationModels = async (apiKey: string, options?: ModelListOptions) => {
-  const results: PromiseSettledResult<FalModelListItem[]>[] = [];
+  const results: PromiseSettledResult<{ complete: boolean; items: FalModelListItem[] }>[] = [];
   for (const category of FAL_GENERATION_CATEGORIES) {
     try {
       results.push({ status: 'fulfilled', value: await listCategory(apiKey, category, options) });
@@ -199,13 +205,17 @@ export const listFalGenerationModels = async (apiKey: string, options?: ModelLis
   if (rejected.length === results.length) throw (rejected[0] as PromiseRejectedResult).reason;
 
   const models = new Map<string, FalModelListItem>();
+  let complete = rejected.length === 0;
   for (const result of results) {
     if (result.status === 'rejected') {
       log('fal catalog category failed: %O', result.reason);
       continue;
     }
-    for (const item of result.value) if (!models.has(item.id)) models.set(item.id, item);
+    if (!result.value.complete) complete = false;
+    for (const item of result.value.items) if (!models.has(item.id)) models.set(item.id, item);
   }
+
+  if (complete) options?.markComplete?.();
 
   return [...models.values()];
 };

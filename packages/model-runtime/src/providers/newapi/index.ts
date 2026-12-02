@@ -198,7 +198,14 @@ export const params = {
       }
     });
 
-    return processMultiProviderModelList([...enrichedModelList, ...additionalModels], 'newapi');
+    const result = await processMultiProviderModelList(
+      [...enrichedModelList, ...additionalModels],
+      'newapi',
+    );
+    if (Array.isArray(modelsPage?.data) && !!pricingList) {
+      listOptions?.markComplete?.();
+    }
+    return result;
   },
   routers: (options, runtimeContext?: { model?: string }) => {
     const userBaseURL = options.baseURL?.replace(/\/v\d+[a-z]*\/?$/, '') || '';

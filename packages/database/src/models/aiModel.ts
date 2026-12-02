@@ -18,6 +18,8 @@ import { lockRemoteModelCatalog, tryLockRemoteModelCatalog } from '../utils/remo
 import { buildWorkspacePayload, buildWorkspaceWhere } from '../utils/workspace';
 
 type RemoteModelSnapshotItem = Omit<AiProviderModelListItem, 'enabled'> & { enabled?: boolean };
+export type RemoteModelSnapshotResult =
+  RemoteModelSnapshotItem[] | { complete: boolean; models: RemoteModelSnapshotItem[] };
 
 export class AiModelModel {
   private userId: string;
@@ -363,7 +365,7 @@ export class AiModelModel {
   batchUpdateAiModels = (providerId: string, models: AiProviderModelListItem[]) =>
     this.upsertModelList(this.db, providerId, deduplicateRemoteModels(models).models);
 
-  syncRemoteModels = (providerId: string, fetchModels: () => Promise<RemoteModelSnapshotItem[]>) =>
+  syncRemoteModels = (providerId: string, fetchModels: () => Promise<RemoteModelSnapshotResult>) =>
     this.db.transaction(async (tx) => {
       // Lock before fetching so a slow, older response cannot replace a newer catalog.
       if (!(await tryLockRemoteModelCatalog(tx, providerId, this.workspaceId))) return false;
@@ -381,18 +383,23 @@ export class AiModelModel {
         if (!existing) return undefined;
       }
 
-      const { models, ...duplicates } = deduplicateRemoteModels(await fetchModels());
+      const fetched = await fetchModels();
+      const shouldPrune = Array.isArray(fetched) ? true : fetched.complete;
+      const snapshot = Array.isArray(fetched) ? fetched : fetched.models;
+      const { models, ...duplicates } = deduplicateRemoteModels(snapshot);
       await this.upsertModelList(
         tx,
         providerId,
         models.map((model) => ({ ...model, source: AiModelSourceEnum.Remote })),
         true,
       );
-      await this.pruneRemoteModels(
-        tx,
-        providerId,
-        models.map(({ id }) => id),
-      );
+      if (shouldPrune) {
+        await this.pruneRemoteModels(
+          tx,
+          providerId,
+          models.map(({ id }) => id),
+        );
+      }
       return duplicates;
     });
 

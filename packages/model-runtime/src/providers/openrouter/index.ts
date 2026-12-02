@@ -113,10 +113,12 @@ export const params = {
   models: async ({ listOptions }: { listOptions?: ModelListOptions } = {}) => {
     // The default listing omits decision models; they are only returned when filtering by
     // their output modality, so fetch both lists.
+    let decisionFailed = false;
     const [modelList, decisionModelList] = await Promise.all([
       fetchOpenRouterModels(undefined, listOptions?.signal),
       fetchOpenRouterModels('decisions', listOptions?.signal).catch((error) => {
         if (listOptions?.requireComplete) throw error;
+        decisionFailed = true;
         console.error('[OpenRouter] Failed to fetch decision models:', error);
         return [];
       }),
@@ -229,10 +231,12 @@ export const params = {
       };
     });
 
-    return await processMultiProviderModelList(
+    const result = await processMultiProviderModelList(
       [...formattedModels, ...decisionModels],
       'openrouter',
     );
+    if (!decisionFailed) listOptions?.markComplete?.();
+    return result;
   },
   provider: ModelProvider.OpenRouter,
 } satisfies OpenAICompatibleFactoryOptions;

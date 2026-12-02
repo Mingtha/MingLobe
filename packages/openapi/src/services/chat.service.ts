@@ -1,18 +1,15 @@
 import { DEFAULT_MODEL, DEFAULT_PROVIDER } from '@lobechat/business-const';
 import type { ChatStreamPayload } from '@lobechat/model-runtime';
-import { mergeModelRuntimeHooks } from '@lobechat/model-runtime';
 import type { LobeAgentChatConfig, LobeAgentConfig, UserSystemAgentConfig } from '@lobechat/types';
 import { RequestTrigger } from '@lobechat/types';
 import { and, eq } from 'drizzle-orm';
 
-import { getBusinessModelRuntimeHooks } from '@/business/server/model-runtime';
 import { DEFAULT_AGENT_CHAT_CONFIG, DEFAULT_SYSTEM_AGENT_CONFIG } from '@/const/settings';
 import { UserModel } from '@/database/models/user';
-import { agents, agentsToSessions, aiModels, aiProviders } from '@/database/schemas';
+import { agents, agentsToSessions, aiModels } from '@/database/schemas';
 import type { LobeChatDatabase } from '@/database/type';
-import { KeyVaultsGateKeeper } from '@/server/modules/KeyVaultsEncrypt';
-import { initModelRuntimeWithUserPayload } from '@/server/modules/ModelRuntime';
-import { createLLMGenerationTracingHook } from '@/server/services/llmGenerationTracing/hook';
+import { providerConfigOwnerWhere } from '@/database/utils/providerConfigOwner';
+import { initModelRuntimeFromDB } from '@/server/modules/ModelRuntime';
 import { resolveSystemAgentModelConfig } from '@/server/services/systemAgent/modelConfig';
 
 import { BaseService } from '../common/base.service';
@@ -192,52 +189,6 @@ export class ChatService extends BaseService {
   }
 
   /**
-   * Get the API Key for an AI Provider
-   * @param provider Provider ID
-   * @returns API Key
-   */
-  private async getApiKey(provider: string) {
-    const gateKeeper = await KeyVaultsGateKeeper.initWithEnvKey();
-
-    const aiProviderConfigs = await this.db.query.aiProviders.findMany({
-      where: and(eq(aiProviders.id, provider), this.buildWorkspaceWhere(aiProviders)),
-    });
-
-    const providerConfig = aiProviderConfigs?.[0];
-
-    /**
-     * No row, or a row that stores no key of its own.
-     *
-     * The second case is the ordinary one for a deployment whose provider
-     * credentials come from the environment rather than from per-user vaults:
-     * the row exists so the provider can be enabled and ordered in the UI,
-     * and `keyVaults` stays null. `decrypt` splits its argument on `:` as its
-     * very first statement, so passing that null through — which the `!` below
-     * used to assert away — threw `Cannot read properties of null (reading
-     * 'split')` out of every `/api/v1/chat*` call, from inside a helper whose
-     * name gives no hint that a credential lookup is what failed.
-     *
-     * Both cases mean the same thing to the caller: this provider has no
-     * user-supplied key, so hand back an empty vault and let the model runtime
-     * fall back to the environment, exactly as it already did when no row
-     * existed at all.
-     */
-    if (!providerConfig?.keyVaults) {
-      this.log('info', '未找到有效的AI Provider配置，使用兜底环境变量配置', {
-        hasRow: !!providerConfig,
-        provider,
-        userId: this.userId,
-      });
-
-      return '{}';
-    }
-
-    const { plaintext } = await gateKeeper.decrypt(providerConfig.keyVaults);
-
-    return plaintext;
-  }
-
-  /**
    * Parse SSE-format response content
    * @param text SSE-format text
    * @returns Parsed content
@@ -362,19 +313,11 @@ export class ChatService extends BaseService {
     });
 
     try {
-      const { apiKey } = JSON.parse(await this.getApiKey(provider));
-
-      // Create AgentRuntime instance. Pass workspaceId so workspace-key calls
-      // bill the workspace budget (not the key creator's personal budget) and
-      // trace under the workspace, matching initModelRuntimeFromDB.
-      const businessHooks = getBusinessModelRuntimeHooks(this.userId!, provider, this.workspaceId);
-      const tracingHooks = createLLMGenerationTracingHook(this.userId!, provider, this.workspaceId);
-      const hooks = mergeModelRuntimeHooks(businessHooks, tracingHooks);
-      const modelRuntime = await initModelRuntimeWithUserPayload(
+      const modelRuntime = await initModelRuntimeFromDB(
+        this.db,
+        this.userId!,
         provider,
-        { apiKey, userId: this.userId! },
-        this.workspaceId ? { workspaceId: this.workspaceId } : {},
-        hooks,
+        this.workspaceId,
       );
 
       // Build ChatStreamPayload
@@ -673,6 +616,9 @@ export class ChatService extends BaseService {
             and(
               eq(agents.model, aiModels.id),
               eq(agents.provider, aiModels.providerId), // Ensure provider also matches
+              this.workspaceId
+                ? this.buildWorkspaceWhere(aiModels)
+                : providerConfigOwnerWhere(aiModels),
             ),
           )
           .where(
